@@ -22,7 +22,7 @@
         <UniformGrid x:Name="TabsGrid" Rows="1">
           <RadioButton x:Name="TabMain" Content="Основное" GroupName="tab" Style="{StaticResource Seg}" Padding="2,0" IsChecked="True"/>
           <RadioButton x:Name="TabSys" Content="Распознавание" GroupName="tab" Style="{StaticResource Seg}" Padding="2,0"/>
-          <RadioButton x:Name="TabVoice" Content="Голос" GroupName="tab" Style="{StaticResource Seg}" Padding="2,0"/>
+          <RadioButton x:Name="TabVoice" Content="Звук и голос" GroupName="tab" Style="{StaticResource Seg}" Padding="2,0"/>
           <RadioButton x:Name="TabModel" Content="Помощник" GroupName="tab" Style="{StaticResource Seg}" Padding="2,0"/>
           <RadioButton x:Name="TabTg" Content="Телеграм" GroupName="tab" Style="{StaticResource Seg}" Padding="2,0"/>
           <RadioButton x:Name="TabCmd" Content="Команды" GroupName="tab" Style="{StaticResource Seg}" Padding="2,0"/>
@@ -222,6 +222,45 @@
               <Slider x:Name="VolumeSlider" Grid.Row="2" Grid.Column="1" Minimum="10" Maximum="100" TickFrequency="5" IsSnapToTickEnabled="True"/>
               <TextBlock x:Name="VolumeText" Grid.Row="2" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" FontWeight="SemiBold"/>
             </Grid>
+          </StackPanel>
+          <StackPanel Grid.Column="2" x:Name="MicSection">
+            <StackPanel Orientation="Horizontal" Margin="4,14,0,6">
+              <TextBlock Text="МИКРОФОН (ЗАПИСЬ ЗВУКА)" Style="{StaticResource Label}" Margin="0"/>
+              <local:HelpTip Text="Устройство для диктовки и команд: встроенный массив микрофонов, гарнитура или Bluetooth-наушники. «По умолчанию» берёт устройство из параметров Windows."/>
+            </StackPanel>
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <ComboBox x:Name="MicBox" Style="{StaticResource Combo}"/>
+              <Button x:Name="MicRefreshBtn" Grid.Column="2" Content="&#xE72C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                      ToolTip="Обновить список устройств" Style="{StaticResource Flat}" Width="36" Padding="0"/>
+            </Grid>
+            <Grid Margin="0,8,0,0">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
+              <Button x:Name="MicTestBtn" Content="Проверить" Style="{StaticResource Flat}" Padding="16,0"/>
+              <TextBlock x:Name="MicHeardText" Grid.Column="1" Foreground="{DynamicResource Sub}" FontSize="12"
+                         TextWrapping="Wrap" VerticalAlignment="Center" Margin="10,0,0,0"
+                         Text="Нажмите «Проверить» и скажите фразу"/>
+            </Grid>
+            <StackPanel Orientation="Horizontal" Margin="4,14,0,6">
+              <TextBlock Text="ОБРАБОТКА МИКРОФОНА" Style="{StaticResource Label}" Margin="0"/>
+              <local:HelpTip Text="Аппаратная: шум и музыку убирает драйвер микрофона (Intel Smart Sound на MSI Claw). Для Bluetooth-гарнитур и внешних микрофонов выбирайте «Обычная»."/>
+            </StackPanel>
+            <Border Style="{StaticResource SegBox}">
+              <UniformGrid Rows="1">
+                <RadioButton x:Name="MicProcHw" Content="Аппаратная" GroupName="micproc" Style="{StaticResource Seg}"/>
+                <RadioButton x:Name="MicProcOff" Content="Обычная" GroupName="micproc" Style="{StaticResource Seg}"/>
+              </UniformGrid>
+            </Border>
+            <Grid Margin="0,6,0,0">
+              <TextBlock x:Name="MicProcHint" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="4,0,140,0"
+                         Text="Аппаратная работает для встроенного массива. Для гарнитур лучше «Обычная»."/>
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top">
+                <Button x:Name="MicFxBtn" Content="Звук в Windows" Style="{StaticResource Flat}" Height="30" FontSize="12"/>
+                <local:HelpTip Text="Открывает свойства микрофона в Windows."/>
+              </StackPanel>
+            </Grid>
+            <TextBlock x:Name="VoiceHint" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="4,10,0,0"
+                       Text="Микрофон переключается автоматически после выбора."/>
           </StackPanel>
         </Grid>
 
@@ -477,8 +516,10 @@
                 <RadioButton x:Name="LangAuto" Content="Авто" GroupName="lang" Style="{StaticResource Seg}"/>
               </UniformGrid>
             </Border>
-            <TextBlock Text="МИКРОФОН" Style="{StaticResource Label}" ToolTip="«По умолчанию» берёт микрофон, выбранный в Windows"/>
-            <ComboBox x:Name="MicBox" Style="{StaticResource Combo}"/>
+            <TextBlock Margin="4,16,0,0" Foreground="{DynamicResource Sub}" FontSize="12">
+              <Run Text="Выбор микрофона и проверка записи: на вкладке "/><Hyperlink x:Name="ToVoiceLink"
+                Foreground="{DynamicResource Accent}"><Run Text="«Звук и голос»"/></Hyperlink><Run Text="."/>
+            </TextBlock>
           </StackPanel>
           <StackPanel Grid.Column="2">
             <StackPanel Orientation="Horizontal" Margin="4,14,0,6">
@@ -489,26 +530,6 @@
               <StackPanel x:Name="ModelRows"/>
             </Border>
             <TextBlock x:Name="ModelsStatus" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="4,8,0,0"/>
-            <StackPanel Orientation="Horizontal" Margin="4,14,0,6">
-              <TextBlock Text="ОБРАБОТКА МИКРОФОНА" Style="{StaticResource Label}" Margin="0"/>
-              <local:HelpTip Text="Аппаратная: шум и музыку убирает драйвер микрофона, если умеет (Intel Smart Sound на MSI Claw), под музыку ошибок меньше. Обычная: звук как есть, для внешних микрофонов и гарнитур."/>
-            </StackPanel>
-            <Border Style="{StaticResource SegBox}">
-              <UniformGrid Rows="1">
-                <RadioButton x:Name="MicProcHw" Content="Аппаратная" GroupName="micproc" Style="{StaticResource Seg}"/>
-                <RadioButton x:Name="MicProcOff" Content="Обычная" GroupName="micproc" Style="{StaticResource Seg}"/>
-              </UniformGrid>
-            </Border>
-            <Grid Margin="0,6,0,0">
-              <TextBlock x:Name="MicProcHint" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="4,0,150,0"
-                         Text="Аппаратная работает, если драйвер это умеет, иначе как обычная."/>
-              <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top">
-                <Button x:Name="MicFxBtn" Content="Звук в Windows" Style="{StaticResource Flat}" Height="30" FontSize="12"/>
-                <local:HelpTip Text="Открывает свойства микрофона в Windows. Для диктовки оставьте «Эффекты устройства по умолчанию»: Voice Clarity сделан для звонков, а без улучшения остаются шумы. Если после смены звук пропал, верните «По умолчанию» или перезагрузите компьютер."/>
-              </StackPanel>
-            </Grid>
-            <TextBlock x:Name="VoiceHint" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="4,10,0,0"
-                       Text="Язык и микрофон применяются после перезапуска диктовки, это делается само."/>
           </StackPanel>
         </Grid>
 

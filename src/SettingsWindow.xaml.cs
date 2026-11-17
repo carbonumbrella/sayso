@@ -58,6 +58,7 @@ namespace ClawVoice
                 AssistantOnNote.Visibility = Visibility.Visible;
             };
             ToModelLink.Click += (_, _) => TabModel.IsChecked = true;
+            ToVoiceLink.Click += (_, _) => TabVoice.IsChecked = true;
             CommandsBtn.Click += (_, _) => AppRef.ShowCommands();
             AmbiBtn.Click += (_, _) => App.OpenAmbilight();
             AmbiBtn.Visibility = App.AmbilightInstalled ? Visibility.Visible : Visibility.Collapsed;
@@ -83,6 +84,24 @@ namespace ClawVoice
                 if (_loading || MicBox.SelectedIndex < 0) return;
                 Set("mic_device", MicBox.SelectedIndex == 0 ? "" : (string)MicBox.SelectedItem);
                 AppRef.RestartDictationSoon();
+                MicHeardText.Text = "Микрофон сменён, через секунду можно проверять";
+            };
+            MicRefreshBtn.Click += async (_, _) => await RefreshMicsAsync();
+            MicBox.DropDownOpened += async (_, _) => await RefreshMicsAsync();
+            MicTestBtn.Click += async (_, _) =>
+            {
+                MicTestBtn.IsEnabled = false;
+                MicHeardText.Text = "Слушаю…";
+                string r = await WizardWindow.Record(4, s => MicHeardText.Text = s);
+                if (r.StartsWith("!"))
+                {
+                    await Task.Delay(1500);
+                    r = await WizardWindow.Record(4, s => MicHeardText.Text = s);
+                }
+                MicTestBtn.IsEnabled = true;
+                MicHeardText.Text = r.StartsWith("!") ? "Не получилось: " + r[1..]
+                                  : r.Length == 0 ? "Ничего не услышала. Проверьте микрофон"
+                                  : $"Услышала: «{r}»";
             };
             foreach (var (rb, proc) in new[] { (MicProcHw, "auto"), (MicProcOff, "normal") })
                 rb.Click += (_, _) => { Set("mic_processing", proc); AppRef.RestartDictationSoon(); MicFxHint(); };
@@ -453,15 +472,26 @@ namespace ClawVoice
             voices.AddRange(Voices.Installed());
             VoiceBox.ItemsSource = voices;
             VoiceBox.SelectedIndex = Math.Max(0, voices.IndexOf((string?)Read()["tts_voice"] ?? ""));
-            MicBox.ItemsSource = new List<string> { "Загружаю список…" };
-            MicBox.SelectedIndex = 0;
             _loading = false;
+            await RefreshMicsAsync();
+        }
+
+        async Task RefreshMicsAsync()
+        {
+            if (MicBox.ItemsSource == null)
+            {
+                _loading = true;
+                MicBox.ItemsSource = new List<string> { "Загружаю список…" };
+                MicBox.SelectedIndex = 0;
+                _loading = false;
+            }
             var r = await Task.Run(() => Stack.Cli("mics"));
-            _loading = true;
             var mics = new List<string> { "Микрофон по умолчанию" };
             if (r["devices"] is JsonArray arr) mics.AddRange(arr.Select(x => (string)x!));
+            string current = (string?)Read()["mic_device"] ?? "";
+            _loading = true;
             MicBox.ItemsSource = mics;
-            MicBox.SelectedIndex = Math.Max(0, mics.IndexOf((string?)Read()["mic_device"] ?? ""));
+            MicBox.SelectedIndex = Math.Max(0, mics.IndexOf(current));
             _loading = false;
         }
 

@@ -240,7 +240,7 @@ namespace ClawVoice
         /// <summary>Records through dictate.py (UDP 47323). UDP "connection reset" means nobody listens yet: right
         /// after the microphone is changed dictate.py restarts, and on a CPU (AMD) the model takes 10-20 s to load,
         /// so keep asking for up to 40 s before calling it not running.</summary>
-        static async Task<string> Record(int sec, Action<string> status)
+        public static async Task<string> Record(int sec, Action<string> status)
         {
             // a first start loads (and on an NPU compiles) Whisper for up to a minute: wait for it quietly, and say
             // "Говори" only once dictate.py answers, or the word flashed between the waits and the speech was lost
