@@ -664,16 +664,12 @@ def transcribe(audio, m, held=0.0):
     else:
         a = agent()
         # a whole utterance that is an editing command ("удали слово", "новая строка", "отправить") is done,
-        # not typed; "напиши удали" types the word itself
-        m = re.match(r"(?i)^\W*(?:напиши|пиши)\s+(.+)$", text)
-        if m:
-            text = m.group(1)
-        else:
-            edited = a.edit_route(text, dictation=True)
-            if edited:
-                ov("ok", edited, "Диктовка", 1200)
-                print(f"[edit] {edited}", flush=True)
-                return
+        # not typed
+        edited = a.edit_route(text, dictation=True)
+        if edited:
+            ov("ok", edited, "Диктовка", 1200)
+            print(f"[edit] {edited}", flush=True)
+            return
         text = a.shape_dictation(text)
         ov("info", text, "Диктовка", 1800)
         paste(text + " ")
