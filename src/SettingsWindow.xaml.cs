@@ -39,9 +39,10 @@ namespace ClawVoice
             GemmaSwitch.Click += (_, _) => { bool on = GemmaSwitch.IsChecked == true; Task.Run(() => AppRef.SetGemma(on)); };
             ListenSwitch.Click += (_, _) => Stack.Listening = ListenSwitch.IsChecked == true;
             foreach (var (rb, mode) in new[] { (MicReadyAlways, "always"), (MicReadyLinger, "linger"), (MicReadyPress, "press") })
-                rb.Click += (_, _) => { Set("mic_ready", mode); MicReadyShow(); };
+                rb.Click += (_, _) => { Set("mic_ready", mode); MicReadyShow(); States(); };
             BeepSwitch.Click += (_, _) => Set("beeps", BeepSwitch.IsChecked == true);
             SpeakSwitch.Click += (_, _) => { Set("speak_answers", SpeakSwitch.IsChecked == true); SpeakGate(); };
+            SpeakCmdSwitch.Click += (_, _) => { Set("speak_commands", SpeakCmdSwitch.IsChecked == true); SpeakGate(); };
             LogSwitch.Click += (_, _) =>
             {
                 Set("dictation_log", LogSwitch.IsChecked == true);
@@ -114,10 +115,16 @@ namespace ClawVoice
             VoiceBox.SelectionChanged += (_, _) =>
             {
                 if (_loading || VoiceBox.SelectedIndex < 0) return;
-                Set("tts_voice", VoiceBox.SelectedIndex == 0 ? "" : (string)VoiceBox.SelectedItem);
+                VoicePicked((string)VoiceBox.SelectedItem, VoiceBox.SelectedIndex == 0);
             };
-            VoiceTestBtn.Click += (_, _) => Voices.Preview(VoiceBox.SelectedIndex <= 0 ? "" : (string)VoiceBox.SelectedItem,
-                (int)RateSlider.Value, (int)VolumeSlider.Value, AssistantName() + ": так звучит мой голос.");
+            VoiceTestBtn.Click += (_, _) =>
+            {
+                string item = VoiceBox.SelectedIndex <= 0 ? "" : (string)VoiceBox.SelectedItem;
+                string text = AssistantName() + ": так звучит мой голос.";
+                if (SileroKey(item) is string key) SileroPreview(key, (int)RateSlider.Value, (int)VolumeSlider.Value, text);
+                else Voices.Preview(item, (int)RateSlider.Value, (int)VolumeSlider.Value, text);
+            };
+            InitSilero();
 
             // model
             // another variant: the last check's "Ответила за 1.0 с" belonged to the old one
@@ -291,10 +298,13 @@ namespace ClawVoice
             DictationSwitch.IsChecked = AppRef.DictationWanted;
             DictationSub.Text = App.DictationRunning ? "Работает: диктовка, кнопка команды, имя"
                 : AppRef.DictationWanted ? "Запускается…" : "Выключена, кнопки не работают";
-            bool listen = Stack.Listening;
+            bool always = MicReady() == "always";
+            bool listen = Stack.Listening && always;
             ListenTitle.Text = $"Откликаться на «{AssistantName()}»";
+            ListenSwitch.IsEnabled = always;
             ListenSwitch.IsChecked = listen;
-            ListenSub.Text = listen ? "Слушаю имя от сети, микрофон всегда открыт" : "Выключено, зовите кнопкой";
+            ListenSub.Text = !always ? "Нужен режим «Всегда» у «Микрофона наготове»"
+                : listen ? "Слушаю имя, микрофон всегда открыт" : "Выключено, зовите кнопкой";
             string prov = (string?)(Read()["llm"] as JsonObject)?["provider"] ?? "none";
             bool npu = prov == "npu";
             // the switch only loads / unloads the local Gemma: with any other variant it would stay grey for nothing
@@ -470,8 +480,13 @@ namespace ClawVoice
             _loading = true;
             var voices = new List<string> { "Голос системы по умолчанию" };
             voices.AddRange(Voices.Installed());
+            voices.AddRange(SileroItems());
             VoiceBox.ItemsSource = voices;
-            VoiceBox.SelectedIndex = Math.Max(0, voices.IndexOf((string?)Read()["tts_voice"] ?? ""));
+            var cfg = Read();
+            string chosen = (string?)cfg["tts_engine"] == "silero" && SileroInstalled
+                ? SileroItemFor((string?)cfg["silero_voice"] ?? "xenia") : (string?)cfg["tts_voice"] ?? "";
+            VoiceBox.SelectedIndex = Math.Max(0, voices.IndexOf(chosen));
+            SileroRefresh();
             _loading = false;
             await RefreshMicsAsync();
         }
@@ -539,7 +554,7 @@ namespace ClawVoice
             (m == "always" ? MicReadyAlways : m == "press" ? MicReadyPress : MicReadyLinger).IsChecked = true;
             MicReadyHint.Text = m switch
             {
-                "always" => "От сети микрофон открыт всегда, от батареи ещё 5 минут после нажатия. В трее горит значок микрофона",
+                "always" => "Микрофон открыт постоянно, в том числе от батареи. Это расходует заряд. В трее горит значок микрофона",
                 "press" => "Микрофон открыт только пока нажата кнопка",
                 _ => "После нажатия микрофон открыт ещё 5 минут, в трее горит значок микрофона",
             };
@@ -672,6 +687,10 @@ namespace ClawVoice
                 c.Opacity = on ? 1 : 0.45;  // the sliders' own template does not grey out
             }
             RateText.Opacity = VolumeText.Opacity = on ? 1 : 0.45;
+            bool cmd = (bool?)s["speak_commands"] == true;
+            SpeakCmdSwitch.IsEnabled = on;
+            SpeakCmdSwitch.IsChecked = on && cmd;
+            SpeakCmdHint.Text = !on ? "Нужен включённый голос ответов" : cmd ? "Команды подтверждаются голосом" : "Команды только на карточке";
         }
 
         void ShowModelNow()

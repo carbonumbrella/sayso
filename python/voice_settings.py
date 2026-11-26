@@ -12,6 +12,23 @@ LEGACY = os.path.join(HERE, "voice_settings.json")  # before 2026-10-29 the sett
 # Gemma 3 4B for the NPU server, next to the code (any install folder). Gated on Hugging Face: downloaded only
 # with the user's own token after they accept Google's license ("sayso_cli.py gemma-download").
 GEMMA_REPO = "OpenVINO/gemma-3-4b-it-int4-cw-ov"
+# Silero voice (optional, downloaded from Settings): its own venv with torch, so torch never enters the main one
+TTS_DIR = os.path.join(HERE, "tts")
+TTS_PYTHON = os.path.join(TTS_DIR, ".venv", "Scripts", "pythonw.exe")
+VOICE_STATE = os.path.join(HERE, "voice_state.txt")  # "on": the Silero model is wanted in memory
+SILERO_VOICES = {"xenia": "Ксения", "kseniya": "Ксения 2", "baya": "Бая", "aidar": "Айдар", "eugene": "Евгений"}
+
+
+def tts_installed():
+    """The Silero venv and its model are there (the model package lands in tts\\models on the first load)."""
+    return os.path.exists(TTS_PYTHON) and os.path.exists(os.path.join(TTS_DIR, "installed.txt"))
+
+
+def voice_loaded_wanted():
+    try:
+        return open(VOICE_STATE).read().strip() == "on"
+    except OSError:
+        return False
 GEMMA_FILES = [f"openvino_{p}.{e}" for p in ("language_model", "text_embeddings_model", "tokenizer", "detokenizer")
                for e in ("xml", "bin")]
 
@@ -63,6 +80,7 @@ def assistant_on():
 
 DEFAULTS = {
     "follow_sec": 6, "warm_mic": True, "tts_rate": 0, "tts_volume": 100, "tts_voice": "",
+    "tts_engine": "windows", "silero_voice": "xenia", "tts_device": "auto",
     "hotkey_dictation": "Win+Ctrl+Alt+W",   # rear M1 is mapped to it in ClawTweaks on the Claw (any order parses)
     "hotkey_gemma": "Win+Ctrl+Shift+G",
     "language": "ru",                        # commands, replies, recognition ("auto" = Whisper decides)

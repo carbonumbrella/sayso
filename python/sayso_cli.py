@@ -111,6 +111,87 @@ def remove(key):
     return {"ok": True}
 
 
+def tts_install(device="cpu"):
+    """The Silero voice: <app>\\tts\\.venv (from the app's own base Python) + torch (CPU or CUDA) + silero, then the
+    model downloaded and checked by one load. Progress: download_progress.json (key "silero")."""
+    import shutil, subprocess, threading
+    d = voice_settings.TTS_DIR
+    os.makedirs(d, exist_ok=True)
+    venv_py = os.path.join(d, ".venv", "Scripts", "python.exe")
+    total = 2900 if device == "cuda" else 1100
+    done = threading.Event()
+
+    def watch():  # the venv and the model folder grow while pip and the download work
+        while not done.wait(1):
+            _progress("silero", _dir_bytes(d) // (1 << 20), total)
+    threading.Thread(target=watch, daemon=True).start()
+    try:
+        if not os.path.exists(venv_py):
+            base = getattr(sys, "_base_executable", sys.executable)
+            r = subprocess.run([base, "-m", "venv", os.path.join(d, ".venv")], capture_output=True, text=True,
+                               creationflags=0x08000000)
+            if r.returncode:
+                raise RuntimeError("не создалось окружение голоса: " + (r.stderr or r.stdout).strip()[-300:])
+        uv = shutil.which("uv") or os.path.join(HERE, "tools", "uv.exe")
+        index = "https://download.pytorch.org/whl/" + ("cu126" if device == "cuda" else "cpu")
+
+        def pip(*pkgs, extra=()):
+            cmd = ([uv, "pip", "install", "--python", venv_py] if os.path.exists(uv) else
+                   [venv_py, "-m", "pip", "install", "--disable-pip-version-check", "-q"]) + list(extra) + list(pkgs)
+            r = subprocess.run(cmd, capture_output=True, text=True, creationflags=0x08000000)
+            if r.returncode:
+                raise RuntimeError("не установились пакеты голоса: " + (r.stderr or r.stdout).strip()[-300:])
+        pip("torch", extra=("--index-url", index))
+        pip("silero", "omegaconf", "scipy", "num2words", "numpy")
+        # the model: one load in the venv downloads it into tts\models and proves it works
+        r = subprocess.run([venv_py, "-c", "import sys; sys.argv=['x','cpu']; import tts_server as t; t.load('cpu')"],
+                           cwd=HERE, capture_output=True, text=True, creationflags=0x08000000, timeout=900)
+        if r.returncode:
+            raise RuntimeError("модель голоса не загрузилась: " + (r.stderr or r.stdout).strip()[-300:])
+        with open(os.path.join(d, "installed.txt"), "w", encoding="ascii") as f:
+            f.write(device)
+        return {"ok": True}
+    finally:
+        done.set()
+        try:
+            os.remove(PROGRESS_FILE)
+        except OSError:
+            pass
+
+
+def tts_load(on):
+    """Silero in memory or not: voice_state.txt; the agent starts the server, here it is stopped right away."""
+    import subprocess
+    with open(voice_settings.VOICE_STATE, "w") as f:
+        f.write("on" if on else "off")
+    if on:
+        import gemma_agent as g
+        return {"ok": g.ensure_tts(wait=False)}
+    subprocess.run(["powershell", "-NoProfile", "-Command",
+                    "Get-CimInstance Win32_Process -Filter \"Name='pythonw.exe' or Name='python.exe'\" | "
+                    "? { $_.CommandLine -match 'tts_server' } | % { Stop-Process -Id $_.ProcessId -Force }"],
+                   capture_output=True, creationflags=0x08000000)
+    return {"ok": True}
+
+
+def tts_status():
+    import urllib.request
+    st = {"installed": voice_settings.tts_installed(), "wanted": voice_settings.voice_loaded_wanted(),
+          "ready": False, "device": "", "mb": 0}
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:47345/health", timeout=1) as r:
+            h = json.load(r)
+        st.update(ready=bool(h.get("ready")), device=h.get("device", ""), error=h.get("error", ""))
+    except Exception:
+        pass
+    try:
+        with open(os.path.join(voice_settings.TTS_DIR, "installed.txt"), encoding="ascii") as f:
+            st["build"] = f.read().strip()
+    except OSError:
+        pass
+    return st
+
+
 def gemma_download(token):
     """Gemma for the NPU server: its packages, then the gated model with the user's own Hugging Face token
     (the user accepted Google's license on the model page). The token is used once and not stored."""
@@ -305,6 +386,19 @@ def main(argv):
             if len(args) > 1 and args[1] in ("small", "turbo"):  # auto keeps the user's earlier choice
                 voice_settings.put("stt_model", args[1])
             return out({"ok": True})
+        if cmd == "tts-install":
+            return out(tts_install(args[0] if args else "cpu"))
+        if cmd == "tts-load":
+            return out(tts_load(args[0] == "on"))
+        if cmd == "tts-status":
+            return out(tts_status())
+        if cmd == "tts-remove":
+            import shutil
+            tts_load(False)
+            voice_settings.put("tts_engine", "windows")
+            time.sleep(1)
+            shutil.rmtree(voice_settings.TTS_DIR, ignore_errors=True)
+            return out({"ok": not os.path.exists(voice_settings.TTS_DIR)})
         if cmd == "remove":
             return out(remove(args[0]))
         if cmd == "tg-link":

@@ -32,9 +32,13 @@ namespace ClawVoice
         readonly Border _card, _iconBg, _micBadge;
         readonly TextBlock _icon, _title, _text;
         readonly Ellipse _spinner;
-        readonly TranslateTransform _slide = new();
+        readonly TranslateTransform _slide = new(), _scroll = new();
+        readonly Canvas _textBox;
+        const double TEXT_BOX = 92;                  // ~4 lines: the card must not cover half a game
+        const int SCROLL_START = 1500, SCROLL_END = 2000;  // ms the text stands still before and after scrolling
         readonly DispatcherTimer _hide = new();
         bool _shown;
+        DateTime _ownUntil;  // when the card on screen would hide by its own time (a listening window may hold it longer)
         string _kind = "";  // kind of the card on screen
 
         public OverlayWindow()
@@ -63,12 +67,14 @@ namespace ClawVoice
 
             _title = new TextBlock { FontSize = 13, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 1) };
             _title.SetResourceReference(TextBlock.ForegroundProperty, "Sub");
-            _text = new TextBlock { FontSize = 15, TextWrapping = TextWrapping.Wrap, MaxWidth = 520,
-                TextTrimming = TextTrimming.CharacterEllipsis, MaxHeight = 92 };
+            // a long answer does not get cut: the text sits in a box of TEXT_BOX px and slowly scrolls up (ScrollText)
+            _text = new TextBlock { FontSize = 15, TextWrapping = TextWrapping.Wrap, MaxWidth = 520, RenderTransform = _scroll };
             _text.SetResourceReference(TextBlock.ForegroundProperty, "Fg");
+            _textBox = new Canvas { ClipToBounds = true };  // a Canvas measures its child at full height
+            _textBox.Children.Add(_text);
             var texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 4, 0) };
             texts.Children.Add(_title);
-            texts.Children.Add(_text);
+            texts.Children.Add(_textBox);
 
             var micGlyph = new TextBlock { Text = "", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
                 FontSize = 13, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
@@ -139,6 +145,23 @@ namespace ClawVoice
             if (m.Kind is "mic" or "mic_off")
             {
                 bool on = m.Kind == "mic";
+                if (_shown && _kind == "listen")
+                {
+                    // the "Слушаю…" card from the key press IS the listening window: it lives exactly as long.
+                    // Before, it kept its sticky 120 s and "mic_off" only touched the badge, so the card hung
+                    if (!on)
+                    {
+                        _hide.Stop();
+                        FadeOut();
+                    }
+                    else if (m.Ms > 0)
+                    {
+                        _hide.Stop();
+                        _hide.Interval = TimeSpan.FromMilliseconds(m.Ms);
+                        _hide.Start();
+                    }
+                    return;
+                }
                 if (on && !_shown)
                 {
                     ShowMessage(new Msg { Kind = "listen", Title = m.Title, Text = "Слушаю…", Ms = m.Ms });
@@ -148,6 +171,16 @@ namespace ClawVoice
                 bool badge = on && _shown && _kind != "listen";
                 _micBadge.Visibility = badge ? Visibility.Visible : Visibility.Collapsed;
                 _micBadge.BeginAnimation(OpacityProperty, badge ? Pulse(0.3) : null);
+                if (!on && _shown)
+                {
+                    // the window is over: the answer card keeps only its own time (reading, scrolling). The window's
+                    // generous fallback time (mic, ms) left the card hanging for 25 s after the badge was gone
+                    var left = _ownUntil - DateTime.Now;
+                    _hide.Stop();
+                    _hide.Interval = left > TimeSpan.FromMilliseconds(400) ? left : TimeSpan.FromMilliseconds(400);
+                    _hide.Start();
+                    return;
+                }
                 if (on && m.Ms > 0 && (!_hide.IsEnabled || _hide.Interval.TotalMilliseconds < m.Ms))
                 {
                     _hide.Stop();
@@ -190,6 +223,8 @@ namespace ClawVoice
 
             bool sticky = m.Kind is "listen" or "think";
             int ms = m.Ms > 0 ? m.Ms : sticky ? 120000 : Math.Clamp(2600 + 45 * (m.Text?.Length ?? 0), 2600, 9000);
+            ms = ScrollText(ms, sticky, m.Ms > 0);
+            _ownUntil = DateTime.Now.AddMilliseconds(ms);
             _hide.Stop();
             _hide.Interval = TimeSpan.FromMilliseconds(ms);
             _hide.Start();
@@ -206,6 +241,27 @@ namespace ClawVoice
                 _slide.BeginAnimation(TranslateTransform.YProperty,
                     new DoubleAnimation(-14, 0, TimeSpan.FromMilliseconds(180)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
             }
+        }
+
+        /// <summary>Sizes the text box; text taller than it scrolls up slowly. Returns how long the card stays.
+        /// With the time from Python (the voice reads it) the scroll spreads over that time, so the text keeps
+        /// up with the voice; without it the time is reading speed, ~15 characters a second.</summary>
+        int ScrollText(int ms, bool sticky, bool timed)
+        {
+            _scroll.BeginAnimation(TranslateTransform.YProperty, null);
+            _scroll.Y = 0;
+            _text.Measure(new Size(520, double.PositiveInfinity));
+            var size = _text.DesiredSize;
+            _textBox.Width = size.Width;
+            _textBox.Height = Math.Min(size.Height, TEXT_BOX);
+            double over = size.Height - TEXT_BOX;
+            if (over <= 1 || sticky)
+                return ms;
+            int read = timed ? ms : (int)(_text.Text.Length / 15.0 * 1000);
+            int scrollMs = Math.Max(read - SCROLL_START - SCROLL_END, (int)(over * 60));  // never faster than ~1 line in 1.2 s
+            _scroll.BeginAnimation(TranslateTransform.YProperty,
+                new DoubleAnimation(0, -over, TimeSpan.FromMilliseconds(scrollMs)) { BeginTime = TimeSpan.FromMilliseconds(SCROLL_START) });
+            return Math.Max(ms, SCROLL_START + scrollMs + SCROLL_END);
         }
 
         void FadeOut()

@@ -71,7 +71,7 @@
                   <StackPanel Margin="0,0,56,0">
                     <StackPanel Orientation="Horizontal">
                       <TextBlock x:Name="ListenTitle" Text="Откликаться на имя" FontWeight="SemiBold"/>
-                      <local:HelpTip Text="Помощник откликается на фразу, которая начинается с его имени: «Сэйсо, громкость сорок». Только от сети. Микрофон всё время открыт, около 1% процессора."/>
+                      <local:HelpTip Text="Помощник откликается на фразу, которая начинается с его имени: «Сэйсо, громкость сорок». Работает в режиме «Всегда» у «Микрофона наготове»: микрофон всё время открыт, около 1% процессора, от батареи это расходует заряд."/>
                     </StackPanel>
                     <TextBlock x:Name="ListenSub" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap"/>
                   </StackPanel>
@@ -100,7 +100,7 @@
                   </StackPanel>
                   <Border Style="{StaticResource SegBox}" Margin="0,6,0,0">
                     <UniformGrid Rows="1">
-                      <RadioButton x:Name="MicReadyAlways" Content="Всегда от сети" GroupName="micready" Style="{StaticResource Seg}"/>
+                      <RadioButton x:Name="MicReadyAlways" Content="Всегда" GroupName="micready" Style="{StaticResource Seg}"/>
                       <RadioButton x:Name="MicReadyLinger" Content="5 минут" GroupName="micready" Style="{StaticResource Seg}"/>
                       <RadioButton x:Name="MicReadyPress" Content="При нажатии" GroupName="micready" Style="{StaticResource Seg}"/>
                     </UniformGrid>
@@ -207,6 +207,18 @@
                 <CheckBox x:Name="SpeakSwitch" Style="{StaticResource Switch}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
               </Grid>
             </Border>
+            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,4" Margin="0,0,0,12">
+              <Grid Margin="0,8">
+                <StackPanel Margin="0,0,56,0">
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="Озвучивать команды" FontWeight="SemiBold"/>
+                    <local:HelpTip Text="Короткое подтверждение голосом после команды: «TDP 20 ватт. Установлено». Работает, когда включено «Отвечать голосом»."/>
+                  </StackPanel>
+                  <TextBlock x:Name="SpeakCmdHint" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap"/>
+                </StackPanel>
+                <CheckBox x:Name="SpeakCmdSwitch" Style="{StaticResource Switch}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+              </Grid>
+            </Border>
             <Grid>
               <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="10"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <ComboBox x:Name="VoiceBox" Style="{StaticResource Combo}"/>
@@ -222,6 +234,29 @@
               <Slider x:Name="VolumeSlider" Grid.Row="2" Grid.Column="1" Minimum="10" Maximum="100" TickFrequency="5" IsSnapToTickEnabled="True"/>
               <TextBlock x:Name="VolumeText" Grid.Row="2" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" FontWeight="SemiBold"/>
             </Grid>
+            <StackPanel x:Name="SileroSection">
+              <StackPanel Orientation="Horizontal" Margin="4,14,0,6">
+                <TextBlock Text="ЕСТЕСТВЕННЫЙ ГОЛОС" Style="{StaticResource Label}" Margin="0"/>
+                <local:HelpTip Text="Silero: русские нейросетевые голоса, звучат живее голосов Windows. Пока модель загружена, она занимает около 800 МБ памяти. На батарее помощник говорит голосом Windows, а модель остаётся в памяти. Голоса Silero появляются в общем списке голосов."/>
+              </StackPanel>
+              <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,12" Margin="0,0,0,12">
+                <StackPanel>
+                  <TextBlock x:Name="SileroStatus" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                  <TextBlock x:Name="SileroHint" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,10"/>
+                  <Grid x:Name="SileroDeviceRow" Margin="0,0,0,10">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="90"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                    <TextBlock Text="Устройство" VerticalAlignment="Center"/>
+                    <ComboBox x:Name="SileroDevice" Grid.Column="1" Style="{StaticResource Combo}"/>
+                  </Grid>
+                  <WrapPanel>
+                    <Button x:Name="SileroMainBtn" Style="{StaticResource Flat}" Background="{DynamicResource Accent}" Foreground="White" Margin="0,0,8,6"/>
+                    <Button x:Name="SileroRemoveBtn" Content="Удалить" Style="{StaticResource Flat}" Margin="0,0,0,6"/>
+                  </WrapPanel>
+                  <TextBlock Foreground="{DynamicResource Sub}" FontSize="11" TextWrapping="Wrap" Margin="0,6,0,0"
+                             Text="Модель скачивается с сервера авторов Silero, условия использования: github.com/snakers4/silero-models"/>
+                </StackPanel>
+              </Border>
+            </StackPanel>
           </StackPanel>
           <StackPanel Grid.Column="2" x:Name="MicSection">
             <StackPanel Orientation="Horizontal" Margin="4,14,0,6">

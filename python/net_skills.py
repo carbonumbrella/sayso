@@ -5,7 +5,7 @@
 # the question text to Wikipedia and DuckDuckGo.
 import os, re, json, math, time, difflib, urllib.request, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOCATION_FILE = os.path.join(HERE, "location.json")
@@ -115,6 +115,31 @@ def _place_text(p):
     if p.get("country"):
         parts.append(p["country"])
     return ", ".join(parts)
+
+
+def place_time(place, ask_llm=None):
+    """'сколько времени в Москве': the place's time now. The geocoder gives its zone, the forecast API the
+    exact UTC offset for today (summer time included), so no tz database is needed on the PC."""
+    p = find_place(place, ask_llm)
+    if not p:
+        return f"Не нашла место «{place}»"
+    r = _get("https://api.open-meteo.com/v1/forecast", {"latitude": p["latitude"], "longitude": p["longitude"],
+                                                        "timezone": p.get("timezone") or "auto", "current": "is_day"})
+    off = int(r["utc_offset_seconds"])
+    t = datetime.now(timezone.utc) + timedelta(seconds=off)
+    here = datetime.now().astimezone().utcoffset().total_seconds()
+    diff = round((off - here) / 3600, 1)
+    said = " ".join(w[:1].upper() + w[1:] for w in place.split())
+    said = "-".join(w[:1].upper() + w[1:] for w in said.split("-"))
+    text = f"В {said} сейчас {t:%H:%M}"
+    if diff:
+        h = abs(diff)
+        hs = (str(int(h)) if h == int(h) else str(h).replace(".", ",")) + " " + \
+            (plural(int(h), "час", "часа", "часов") if h == int(h) else "часа")
+        text += f", на {hs} {'больше' if diff > 0 else 'меньше'}, чем у тебя"
+    else:
+        text += ", как у тебя"
+    return text
 
 
 def set_location(phrase, ask_llm=None):

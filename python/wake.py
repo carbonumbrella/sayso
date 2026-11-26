@@ -36,19 +36,33 @@ def wake_re():
 CHUNK, RATE = 512, 16000                 # Silero v5 at 16 kHz: 512 samples + 64 samples of context
 ON, OFF = 0.5, 0.35                      # speech starts above ON, ends after END_CHUNKS below OFF
 END_CHUNKS, MIN_CHUNKS, MAX_CHUNKS = 14, 12, 470   # 0.45 s silence (was 0.6), 0.4 s min, 15 s max
+# a follow-up phrase is sent 0.6 s after its end: speech that goes on by then is the same reply ("..., эпизод 4.
+# Кто такой Люк Скайуокер?" ran as two commands at once and both answers talked over each other, 2026-11-08)
+MERGE_CHUNKS = 38  # 1.2 s: room to breathe mid-reply (0.6 s cut replies in two, 2 s felt slow; user 2026-11-08)
+QUICK_STOP = re.compile(r"\W*(?:стоп|хватит|отмена|отмени|достаточно|замолчи|молчи)\W*", re.I)
+FOLLOW_MAX_CHUNKS = 940  # 30 s: a phrase to the assistant in a follow-up window (chat) can be long
 FOLLOW_UP_SEC = 6
+# Noise vs speech. Silero gives a voice 0.9+, steady noise (an open window, a fan) hovers around 0.3-0.6 and kept
+# a segment (and the follow-up window waiting for it) open up to 15 s. So a phrase starts only on several confident
+# chunks and ends once no confident chunk came for HOLD_CHUNKS, even if the noise stays above OFF.
+CONF = 0.7
+START_CONF = 3          # of the last 5 chunks (0.16 s)
+HOLD_CHUNKS = 25        # 0.8 s without a confident chunk = the phrase is over, the rest is noise
+DEBUG_VAD = False       # True: log VAD levels every 0.5 s while the listener is active (tuning CONF)
 BARGE_WIN, BARGE_STEP = 50, 16           # while the voice talks: transcribe the last 1.6 s every 0.5 s
 
 
 class WakeListener:
-    def __init__(self, model_path, transcribe, on_command, active, beep, log, on_barge=None):
+    def __init__(self, model_path, transcribe, on_command, active, beep, log, on_barge=None, on_stop=None):
         so = ort.SessionOptions()
         so.intra_op_num_threads = so.inter_op_num_threads = 1
         self.sess = ort.InferenceSession(model_path, so, providers=["CPUExecutionProvider"])
         self.transcribe, self.on_command, self.active, self.beep, self.log = transcribe, on_command, active, beep, log
         self.q = queue.Queue(maxsize=400)
         self.awaiting_until = 0.0
+        self.prefix = None  # (audio, time): what was said while the key was still down for a tap / short hold
         self.on_barge, self.barge, self._barge_busy = on_barge, False, False
+        self.on_stop = on_stop  # a stop word inside a follow-up phrase that noise keeps from ending
         self.recent = collections.deque(maxlen=BARGE_WIN)  # (chunk, vad prob) for barge-in
         self._since = 0
         threading.Thread(target=self._loop, daemon=True).start()
@@ -67,6 +81,10 @@ class WakeListener:
         self.speech, self.seg, self.silence = False, [], 0
         self.follow = False  # did the current speech start inside a follow-up window?
         self.pre = collections.deque(maxlen=10)  # 0.32 s before the speech onset
+        self.hist = collections.deque(maxlen=5)  # last probabilities before a phrase starts
+        self.since_conf = 0
+        self.dbg = []
+        self.pending, self.pending_wait = None, 0  # a follow-up phrase waiting for its continuation
 
     def _prob(self, chunk):
         x = np.concatenate([self.ctx, chunk])[None]
@@ -81,6 +99,7 @@ class WakeListener:
             block = self.q.get()
             if not self.active():
                 if was_active:
+                    self._flush()  # (the key pressed for dictation: the waiting phrase still counts)
                     self._reset()
                 was_active = False
                 continue
@@ -90,27 +109,77 @@ class WakeListener:
                 chunk, self.buf = self.buf[:CHUNK], self.buf[CHUNK:]
                 p = self._prob(chunk)
                 self._barge_tick(chunk, p)
+                self._debug(p)
                 if self.speech:
                     self.seg.append(chunk)
                     self.silence = self.silence + 1 if p < OFF else 0
-                    if self.silence >= END_CHUNKS or len(self.seg) >= MAX_CHUNKS:
-                        if voice_settings.get("debug_wake"):
+                    self.since_conf = 0 if p >= CONF else self.since_conf + 1
+                    noise = self.since_conf >= HOLD_CHUNKS
+                    limit = FOLLOW_MAX_CHUNKS if self.follow else MAX_CHUNKS
+                    if self.silence >= END_CHUNKS or noise or len(self.seg) >= limit:
+                        if DEBUG_VAD or voice_settings.get("debug_wake"):
                             self.log(f"[wake-debug] segment end: {len(self.seg) * CHUNK / RATE:.1f} s, "
-                                     f"{'max length' if len(self.seg) >= MAX_CHUNKS else 'silence'}")
-                        if len(self.seg) - self.silence >= MIN_CHUNKS:
-                            audio = np.concatenate(self.seg)
-                            threading.Thread(target=self._handle, args=(audio, self.follow), daemon=True).start()
+                                     f"{'max length' if len(self.seg) >= limit else 'noise only' if noise and self.silence < END_CHUNKS else 'silence'}")
+                        tail = max(self.silence, self.since_conf - 6 if noise else 0)  # the noise tail is cut off
+                        if len(self.seg) - tail >= MIN_CHUNKS:
+                            chunks = self.seg[:len(self.seg) - tail] if noise else self.seg
+                            if self.follow:
+                                self.pending, self.pending_wait = chunks, MERGE_CHUNKS
+                                if len(chunks) * CHUNK / RATE < 1.5:  # short: maybe "стоп", which must not wait 2 s
+                                    threading.Thread(target=self._quick_stop, args=(chunks,), daemon=True).start()
+                            else:
+                                self._dispatch(chunks, False)
                         self.speech, self.seg, self.silence = False, [], 0
                 else:
                     self.pre.append(chunk)
-                    if p > ON:
-                        self.speech, self.seg, self.silence = True, list(self.pre), 0
-                        self.follow = time.time() < self.awaiting_until
+                    self.hist.append(p)
+                    if p > ON and sum(q >= CONF for q in self.hist) >= START_CONF:
+                        self.since_conf = 0
+                        if self.pending is not None:  # the reply goes on after a pause: one phrase
+                            self.speech, self.seg, self.silence = True, self.pending + list(self.pre), 0
+                            self.follow, self.pending = True, None
+                        else:
+                            self.speech, self.seg, self.silence = True, list(self.pre), 0
+                            self.follow = time.time() < self.awaiting_until
+                            if self.follow and self.prefix is not None:
+                                if time.time() - self.prefix[1] < 8:  # "Рас-" said with the key down + "-скажи ..."
+                                    self.seg = [self.prefix[0]] + self.seg
+                                self.prefix = None
+                    elif self.pending is not None:
+                        self.pending_wait -= 1  # (also 0 from _quick_stop)
+                        if self.pending_wait <= 0:
+                            self._flush()
+
+    def _quick_stop(self, chunks):
+        try:
+            if QUICK_STOP.fullmatch(self.transcribe(np.concatenate(chunks)) or "") and self.pending is chunks:
+                self.pending_wait = 0  # the loop sends it with its next chunk
+        except Exception:
+            pass
+
+    def _dispatch(self, chunks, follow):
+        threading.Thread(target=self._handle, args=(np.concatenate(chunks), follow), daemon=True).start()
+
+    def _flush(self):
+        if self.pending is not None:
+            pending, self.pending = self.pending, None
+            self._dispatch(pending, True)
+
+    def _debug(self, p):
+        if not DEBUG_VAD:
+            return
+        self.dbg.append(p)
+        if len(self.dbg) >= 16:
+            d, self.dbg = self.dbg, []
+            self.log(f"[vad] max {max(d):.2f} mean {sum(d) / len(d):.2f} conf {sum(q >= CONF for q in d)}/16 "
+                     f"{'speech' if self.speech else '-'}{' follow' if self.follow and self.speech else ''}")
 
     def _barge_tick(self, chunk, p):
         """VAD segments do not end while the voice plays (it is speech too), so a "стоп" said over it
         is caught by a rolling window instead of waiting for 0.6 s of silence."""
-        if not (self.barge and self.on_barge):
+        # also inside a follow-up phrase: background noise can keep the VAD from ever hearing the pause after "стоп"
+        stop_only = not self.barge and self.follow and self.speech and self.on_stop is not None
+        if not ((self.barge and self.on_barge) or stop_only):
             self.recent.clear()
             self._since = 0
             return
@@ -132,7 +201,10 @@ class WakeListener:
                 started = time.time()
                 text = self.transcribe(audio)
                 self._barge_debug(audio, peak, time.time() - started, text)
-                if text and self.barge and self.on_barge(text):
+                if text and stop_only and self.follow and self.speech and self.on_stop(text):
+                    self.recent.clear()
+                    self.speech, self.seg, self.silence = False, [], 0
+                elif text and self.barge and self.on_barge(text):
                     self.barge = False
                     self.recent.clear()
                     self.speech, self.seg, self.silence = False, [], 0  # drop the voice+"стоп" segment

@@ -303,7 +303,7 @@ def on_ac():
 
 
 def mic_ready():
-    """Setting mic_ready (Settings, "Микрофон наготове"): "always" (open on AC), "linger" (MIC_LINGER_SEC after a
+    """Setting mic_ready (Settings, "Микрофон наготове"): "always" (open, on battery too), "linger" (MIC_LINGER_SEC after a
     press, the default) or "press" (only while held). An old warm_mic switched on by hand counts as "always"."""
     raw = voice_settings.load_raw()
     m = raw.get("mic_ready")
@@ -311,8 +311,8 @@ def mic_ready():
 
 
 def want_warm():
-    # on AC the mic stays open for the name (listening) whatever mic_ready says, and with "always" also without it
-    return WARM_MIC and on_ac() and (listening or mic_ready() == "always")
+    # "always" (Settings: Микрофон наготове) keeps the mic open on battery too; the name is heard only then
+    return WARM_MIC and mic_ready() == "always"
 
 
 MIC_LINGER_SEC = 300  # after a press the mic stays open this long (battery too): waking it took ~1 s, the first word was lost
@@ -655,6 +655,7 @@ def transcribe(audio, m, held=0.0):
             # the finger stayed a little too long for a tap, nothing was said: open the command window after all
             print(f"held {held:.2f}s and silent: the command window", flush=True)
             ov("hide")  # the "Распознаю… Диктовка" card must go: the command window shows on its own
+            carry_press_audio(audio)
             start("agent")
             return
         ov("hide")
@@ -807,9 +808,9 @@ def run_trainer_port():
 
 def wake_active():
     # the VAD runs for the wake phrase (AC + listening on) and, on any power, during a follow-up window
-    # (+15 s so a phrase that started inside the window can finish) or while the voice talks (barge-in)
+    # (+31 s so a phrase that started inside the window can finish: up to 30 s) or while the voice talks (barge-in)
     return not recording and stream is not None and _vs.assistant_on() and \
-        ((listening and on_ac()) or in_followup(15) or barge)
+        ((listening and mic_ready() == "always") or in_followup(31) or barge)
 
 
 barge = False           # the TTS voice is talking: "стоп" said over it cuts it
@@ -849,6 +850,15 @@ def barge_text(text):
     return True
 
 
+def followup_stop(text):
+    """A bare stop word heard by the rolling check inside a follow-up phrase: close the window now."""
+    if not re.fullmatch(r"\W*(стоп|хватит|отмена|достаточно|замолчи|молчи)\W*", text.lower()):
+        return False
+    print(f"[wake] stop in the follow-up window: {text}", flush=True)
+    quiet_after_command()
+    return True
+
+
 def open_followup(sound=None):
     """Called by gemma_agent after an answer has been spoken (and by a Gemma button tap): listen
     FOLLOW_SEC more seconds."""
@@ -876,7 +886,8 @@ def open_followup(sound=None):
         wake_listener.awaiting_until = followup_until
     beep(sound or BEEP_FOLLOW)
     duck(sec + 20)  # the follow-up window listens too: quieter speakers until it ends (end_followup)
-    ov("mic", ms=int(sec * 1000))
+    # the card is closed by end_followup, which waits for a phrase still being spoken; the time here is only a fallback
+    ov("mic", ms=int((sec + 20) * 1000))
     threading.Timer(sec + 0.3, end_followup).start()
 
 
@@ -893,12 +904,18 @@ def quiet_after_command():
     ov("mic_off")
 
 
-def end_followup():
-    if in_followup() or (wake_listener is not None and wake_listener.speech):
-        return  # renewed, or a phrase is still being spoken: its command will open a new window
+def end_followup(waited=0.0):
+    if in_followup():
+        return  # renewed: that window ends on its own
+    if wake_listener is not None and (wake_listener.speech or wake_listener.pending is not None) and waited < 31:  # a follow-up phrase ends by wake.FOLLOW_MAX_CHUNKS (30 s)
+        # a phrase is still going: wait for it. Not just "return": a phrase dropped as noise opened no new window,
+        # and the "listening" pill then stayed on screen for good
+        threading.Timer(0.5, end_followup, args=(waited + 0.5,)).start()
+        return
     if not recording and not barge:  # (a window that ends while the answer still plays keeps the speakers quiet)
         unduck()
-    ov("mic_off")
+    if not recording:  # a key held for dictation shows its own "Слушаю…" card: mic_off would close it now
+        ov("mic_off")
 
 
 _agent, _agent_mtime = None, 0
@@ -960,7 +977,7 @@ def start(m="paste"):
         ov("info", "Установлена только диктовка. Помощника включают в настройках SaySo", None, 4000)
         return
     if m == "agent":  # Gemma button is a tap: open the 6 s listening window, no hold needed
-        threading.Thread(target=lambda: agent().stop_speaking(), daemon=True).start()
+        threading.Thread(target=lambda: (agent().cancel_running(), agent().stop_speaking()), daemon=True).start()
         open_followup(BEEP_START)
         duck(25)  # the window, a phrase started at its end (up to 15 s) and Whisper
         return
@@ -989,13 +1006,21 @@ def start(m="paste"):
         # one-button press: the assistant's name until it is known (a tap turns into the command window, a hold into "Диктовка")
         ov("listen", "Слушаю…", None if tap_pending or m == "agent" else "Диктовка")  # None: the assistant's name
         duck(MAX_SEC + 5)
-        threading.Thread(target=lambda: agent().stop_speaking(), daemon=True).start()  # pressing talks over the voice
+        # pressing talks over the voice, also over an answer still being prepared (it would start speaking later)
+        threading.Thread(target=lambda: (agent().cancel_running(), agent().stop_speaking()), daemon=True).start()
         recording = True
         session += 1
         sid = session
     if tap_pending:
         threading.Timer(ONE_TAP_SEC, _hold_confirmed, args=(sid,)).start()
     threading.Timer(MAX_SEC, lambda: session == sid and stop()).start()
+
+
+def carry_press_audio(audio):
+    """A tap or a short silent hold opens the command window, and the window listens only after the release: a word
+    begun with the key still down ("Рас|скажи ...") lost its start. That audio goes in front of the first phrase."""
+    if wake_listener is not None and len(audio):
+        wake_listener.prefix = (np.asarray(audio, np.float32), time.time())
 
 
 def stop():
@@ -1011,6 +1036,7 @@ def stop():
             close_mic()
         audio = np.concatenate(chunks) if chunks else np.zeros(0, np.float32)
     if tap:
+        carry_press_audio(audio)
         start("agent")
         return
     unduck()
@@ -1046,7 +1072,7 @@ def manage_mic():
         with lock:
             if recording:
                 continue
-            warm, active = want_warm() or in_followup(15) or barge or recently_used(), stream is not None and stream.active
+            warm, active = want_warm() or in_followup(31) or barge or recently_used(), stream is not None and stream.active
             if last_err and time.time() - err_at < 60:  # no mic: try again once a minute, not every 5 s
                 continue
             try:
@@ -1133,8 +1159,8 @@ try:
                                       beep=lambda: (beep(BEEP_START), ov("listen", "Слушаю…"), duck(25),
                                                     threading.Thread(target=lambda: agent().stop_speaking(),
                                                                      daemon=True).start()),
-                                      log=lambda m: print(m, flush=True), on_barge=barge_text)
-    print(f"wake phrase ready, listening {'on' if listening else 'off'} (works on AC power)", flush=True)
+                                      log=lambda m: print(m, flush=True), on_barge=barge_text, on_stop=followup_stop)
+    print(f"wake phrase ready, listening {'on' if listening else 'off'} (works with mic_ready = always)", flush=True)
 except Exception as e:
     print(f"wake listener disabled: {e!r}", flush=True)
 start_overlay()
