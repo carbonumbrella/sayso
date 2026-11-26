@@ -69,7 +69,7 @@ namespace ClawVoice
                 rb.Click += (_, _) => { Set("one_button", one); KeysMode(); _ = _clawButtons.Refresh(); };
             HotkeyGemma.Click += (_, _) => Capture(HotkeyGemma);
             HotkeyReset.Click += (_, _) => { Set("hotkey_dictation", DefaultDictation); Set("hotkey_gemma", DefaultGemma);
-                                             HotkeyHint.Text = "Вернула сочетания по умолчанию"; ShowHotkeys(); _ = _clawButtons.Refresh(); };
+                                             HotkeyHint.Text = Lang.T("Вернула сочетания по умолчанию", "Restored default shortcuts"); ShowHotkeys(); _ = _clawButtons.Refresh(); };
             PreviewKeyDown += OnCaptureKey;
             _tick.Tick += (_, _) => States();
             IsVisibleChanged += (_, _) => { if (IsVisible) _tick.Start(); else _tick.Stop(); };
@@ -80,19 +80,27 @@ namespace ClawVoice
             TrainBtn.Click += (_, _) => AppRef.ShowTrainer();
             foreach (var (rb, lang) in new[] { (LangRu, "ru"), (LangEn, "en"), (LangAuto, "auto") })
                 rb.Click += (_, _) => { Set("language", lang); AppRef.RestartDictationSoon(); };
+            foreach (var (rb, uiLang) in new[] { (UiLangAuto, "auto"), (UiLangRu, "ru"), (UiLangEn, "en") })
+                rb.Click += (_, _) =>
+                {
+                    Set("ui_language", uiLang);
+                    Lang.Apply(Application.Current.Resources, uiLang);
+                    RefreshLanguage();
+                    _ = Task.Run(() => Stack.Cli("help-gen"));
+                };
             MicBox.SelectionChanged += (_, _) =>
             {
                 if (_loading || MicBox.SelectedIndex < 0) return;
                 Set("mic_device", MicBox.SelectedIndex == 0 ? "" : (string)MicBox.SelectedItem);
                 AppRef.RestartDictationSoon();
-                MicHeardText.Text = "Микрофон сменён, через секунду можно проверять";
+                MicHeardText.Text = Lang.T("Микрофон сменён, через секунду можно проверять", "Microphone changed, wait a second before testing");
             };
             MicRefreshBtn.Click += async (_, _) => await RefreshMicsAsync();
             MicBox.DropDownOpened += async (_, _) => await RefreshMicsAsync();
             MicTestBtn.Click += async (_, _) =>
             {
                 MicTestBtn.IsEnabled = false;
-                MicHeardText.Text = "Слушаю…";
+                MicHeardText.Text = Lang.T("Слушаю…", "Listening...");
                 string r = await WizardWindow.Record(4, s => MicHeardText.Text = s);
                 if (r.StartsWith("!"))
                 {
@@ -100,9 +108,9 @@ namespace ClawVoice
                     r = await WizardWindow.Record(4, s => MicHeardText.Text = s);
                 }
                 MicTestBtn.IsEnabled = true;
-                MicHeardText.Text = r.StartsWith("!") ? "Не получилось: " + r[1..]
-                                  : r.Length == 0 ? "Ничего не услышала. Проверьте микрофон"
-                                  : $"Услышала: «{r}»";
+                MicHeardText.Text = r.StartsWith("!") ? Lang.T("Не получилось: ", "Failed: ") + r[1..]
+                                  : r.Length == 0 ? Lang.T("Ничего не услышала. Проверьте микрофон", "Nothing heard. Check your microphone")
+                                  : Lang.T($"Услышала: «{r}»", $"Heard: '{r}'");
             };
             foreach (var (rb, proc) in new[] { (MicProcHw, "auto"), (MicProcOff, "normal") })
                 rb.Click += (_, _) => { Set("mic_processing", proc); AppRef.RestartDictationSoon(); MicFxHint(); };
@@ -120,8 +128,12 @@ namespace ClawVoice
             VoiceTestBtn.Click += (_, _) =>
             {
                 string item = VoiceBox.SelectedIndex <= 0 ? "" : (string)VoiceBox.SelectedItem;
-                string text = AssistantName() + ": так звучит мой голос.";
-                if (SileroKey(item) is string key) SileroPreview(key, (int)RateSlider.Value, (int)VolumeSlider.Value, text);
+                string? key = SileroKey(item);
+                bool enSample = key == null && Voices.IsEnglishVoice(item);
+                string text = enSample
+                    ? $"{AssistantName()}: this is how my voice sounds."
+                    : $"{AssistantName()}: так звучит мой голос.";
+                if (key != null) SileroPreview(key, (int)RateSlider.Value, (int)VolumeSlider.Value, text);
                 else Voices.Preview(item, (int)RateSlider.Value, (int)VolumeSlider.Value, text);
             };
             InitSilero();
@@ -135,7 +147,7 @@ namespace ClawVoice
             ModelSaveBtn.Click += (_, _) => SaveModel();
             ModelTestBtn.Click += async (_, _) => await TestModel();
             GeminiKeyBtn.Click += (_, _) => Stack.Open("https://aistudio.google.com/apikey");
-            GemmaHowBtn.Click += (_, _) => Stack.Open(GuideUrl + "#gemma-на-этом-компьютере");
+            GemmaHowBtn.Click += (_, _) => Stack.Open(GuideUrl() + (Lang.IsRu ? "#gemma-на-этом-компьютере" : ""));
             GemmaGetBtn.Click += async (_, _) => await GetGemma();
             _ = DetectNpu();
             OfflineSwitch.Click += (_, _) => { Set("offline", OfflineSwitch.IsChecked == true); OfflineGate(); ModelFields(); ShowModelNow(); };
@@ -146,22 +158,22 @@ namespace ClawVoice
             TgLinkBtn.Click += async (_, _) => await TgLink();
             TgTestBtn.Click += async (_, _) =>
             {
-                if (Read()["telegram_chat_id"] is null) { Toast("Сначала привяжите бота: напишите ему /start и нажмите «Привязать»", false); return; }
-                TgStatus.Text = "Отправляю…";
+                if (Read()["telegram_chat_id"] is null) { Toast(Lang.T("Сначала привяжите бота: напишите ему /start и нажмите «Привязать»", "Link the bot first: send /start to it and click Link"), false); return; }
+                TgStatus.Text = Lang.T("Отправляю…", "Sending...");
                 var r = await Task.Run(() => Stack.Cli("tg-test"));
-                TgStatus.Text = r["error"] is { } err ? "Не получилось: " + err : "Отправлено, проверьте Телеграм";
+                TgStatus.Text = r["error"] is { } err ? Lang.T("Не получилось: ", "Failed: ") + err : Lang.T("Отправлено, проверьте Телеграм", "Sent, check Telegram");
                 Toast(TgStatus.Text, r["error"] is null);
             };
 
             // commands
-            CmdDo.ItemsSource = Actions.Select(a => a.Title).ToList();
-            CmdDo.SelectionChanged += (_, _) => { CmdArgLabel.Text = CmdDo.SelectedIndex >= 0 ? Actions[CmdDo.SelectedIndex].ArgTitle : "ПАРАМЕТР"; CmdArgPlaceholder(); };
+            CmdDo.ItemsSource = GetActions().Select(a => a.Title).ToList();
+            CmdDo.SelectionChanged += (_, _) => { CmdArgLabel.Text = CmdDo.SelectedIndex >= 0 ? GetActions()[CmdDo.SelectedIndex].ArgTitle : Lang.S("SecCmdArg"); CmdArgPlaceholder(); };
             CmdArg.PreviewKeyDown += OnCmdArgKey;
             CmdArg.TextChanged += (_, _) => CmdArgPlaceholder();
             CmdList.SelectionChanged += (_, _) => CmdShow();
             CmdNewBtn.Click += (_, _) =>
             {
-                _cmds.Add(new JsonObject { ["say"] = new JsonArray("новая команда"), ["do"] = "open_url", ["url"] = "https://" });
+                _cmds.Add(new JsonObject { ["say"] = new JsonArray(Lang.T("новая команда", "new command")), ["do"] = "open_url", ["url"] = "https://" });
                 CmdWrite(); CmdFill(); CmdList.SelectedIndex = _cmds.Count - 1;
             };
             CmdDelBtn.Click += (_, _) => { if (CmdList.SelectedIndex >= 0) { _cmds.RemoveAt(CmdList.SelectedIndex); CmdWrite(); CmdFill(); } };
@@ -189,8 +201,28 @@ namespace ClawVoice
             UpdateBtn.Click += async (_, _) => await CheckUpdate();
             UpdateGetBtn.Click += (_, _) => { if (_updatePage.Length > 0) Stack.Open(_updatePage); };
             RepoBtn.Click += (_, _) => Stack.Open(RepoUrl);
-            GuideBtn.Click += (_, _) => Stack.Open(GuideUrl);
-            VersionText.Text = "SaySo " + (typeof(App).Assembly.GetName().Version?.ToString(3) ?? "") + " (бета)";
+            GuideBtn.Click += (_, _) => Stack.Open(GuideUrl());
+            UpdateVersionText();
+        }
+
+        void UpdateVersionText() =>
+            VersionText.Text = "SaySo " + (typeof(App).Assembly.GetName().Version?.ToString(3) ?? "") + Lang.T(" (бета)", " (beta)");
+
+        public void RefreshLanguage()
+        {
+            AppRef.RefreshTrayTexts();
+            UpdateVersionText();
+            CmdDo.ItemsSource = GetActions().Select(a => a.Title).ToList();
+            CmdFill();
+            Reload();
+            _voiceLoaded = false;
+            _sysLoaded = false;
+            if (PageVoice.IsVisible) LoadVoicePage();
+            if (PageSys.IsVisible) { LoadSysPage(); LoadVoicePage(); _ = FillModels(); }
+            if (PagePlug.IsVisible) PlugFill();
+            if (PageMore.IsVisible) _ = FillAppFolders();
+            _ = _clawButtons.Refresh();
+            SileroRefresh();
         }
 
         IEnumerable<(RadioButton, FrameworkElement)> Tabs() => new (RadioButton, FrameworkElement)[]
@@ -209,14 +241,14 @@ namespace ClawVoice
             {
                 var id = Read()["telegram_chat_id"];
                 TgChatBox.Text = id?.ToString() ?? "";
-                TgStatus.Text = id is not null ? $"Привязан чат {id}" : "Бот ещё не привязан";
+                TgStatus.Text = id is not null ? Lang.T($"Привязан чат {id}", $"Linked chat {id}") : Lang.T("Бот ещё не привязан", "Bot is not linked yet");
             }
         }
 
         public void ShowTab(string name)
         {
             var tab = name switch { "voice" => TabVoice, "model" => TabModel, "telegram" => TabTg, "commands" => TabCmd,
-                                    "plugins" => TabPlug, "system" => TabSys, "more" => TabMore, _ => TabMain };
+                                    "plugins" => TabPlug, "sys" or "system" => TabSys, "more" => TabMore, _ => TabMain };
             tab.IsChecked = true;
         }
 
@@ -243,7 +275,7 @@ namespace ClawVoice
             catch (Exception e) { Log.Write("settings: " + e.Message); }
         }
 
-        static string AssistantName() => (string?)Read()["assistant_name"] ?? "Сэйсо";
+        static string AssistantName() => (string?)Read()["assistant_name"] ?? Lang.T("Сэйсо", "SaySo");
 
         public void Reload()
         {
@@ -259,8 +291,10 @@ namespace ClawVoice
             OfflineGate();
             AutostartSwitch.IsChecked = Autostart.IsSet();
             NameBox.Text = AssistantName();
-            string lang = (string?)s["language"] ?? "ru";
+            string lang = (string?)s["language"] ?? (Lang.IsRu ? "ru" : "en");
             (lang == "en" ? LangEn : lang == "auto" ? LangAuto : LangRu).IsChecked = true;
+            string uiLang = Lang.Normalize((string?)s["ui_language"]);
+            (uiLang == "ru" ? UiLangRu : uiLang == "en" ? UiLangEn : UiLangAuto).IsChecked = true;
             ((string?)s["mic_processing"] == "normal" ? MicProcOff : MicProcHw).IsChecked = true;
             MicFxHint();
             string dev = (string?)s["stt_device"] ?? "auto";
@@ -276,7 +310,7 @@ namespace ClawVoice
             ShowModelNow();
             KeyBox.Password = "";
             ModelFields();
-            CityNow.Text = "Сейчас: " + CurrentCity();
+            CityNow.Text = Lang.T("Сейчас: ", "Current: ") + CurrentCity();
             AmbiBtn.Visibility = File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 @"Programs\ClawAmbilight\ClawAmbilight.exe")) ? Visibility.Visible : Visibility.Hidden;
             _capturing = null;
@@ -288,7 +322,7 @@ namespace ClawVoice
 
         void Labels()
         {
-            FollowText.Text = FollowSlider.Value == 0 ? "выкл" : $"{FollowSlider.Value:0} с";
+            FollowText.Text = FollowSlider.Value == 0 ? Lang.T("выкл", "off") : Lang.T($"{FollowSlider.Value:0} с", $"{FollowSlider.Value:0} s");
             RateText.Text = RateSlider.Value > 0 ? $"+{RateSlider.Value:0}" : $"{RateSlider.Value:0}";
             VolumeText.Text = $"{VolumeSlider.Value:0}%";
         }
@@ -296,25 +330,25 @@ namespace ClawVoice
         void States()
         {
             DictationSwitch.IsChecked = AppRef.DictationWanted;
-            DictationSub.Text = App.DictationRunning ? "Работает: диктовка, кнопка команды, имя"
-                : AppRef.DictationWanted ? "Запускается…" : "Выключена, кнопки не работают";
+            DictationSub.Text = App.DictationRunning ? Lang.T("Работает: диктовка, кнопка команды, имя", "Running: dictation, command key, wake word")
+                : AppRef.DictationWanted ? Lang.T("Запускается…", "Starting...") : Lang.T("Выключена, кнопки не работают", "Off, hotkeys inactive");
             bool always = MicReady() == "always";
             bool listen = Stack.Listening && always;
-            ListenTitle.Text = $"Откликаться на «{AssistantName()}»";
+            ListenTitle.Text = Lang.T($"Откликаться на «{AssistantName()}»", $"Respond to '{AssistantName()}'");
             ListenSwitch.IsEnabled = always;
             ListenSwitch.IsChecked = listen;
-            ListenSub.Text = !always ? "Нужен режим «Всегда» у «Микрофона наготове»"
-                : listen ? "Слушаю имя, микрофон всегда открыт" : "Выключено, зовите кнопкой";
+            ListenSub.Text = !always ? Lang.T("Нужен режим «Всегда» у «Микрофона наготове»", "Requires Mic readiness set to Always")
+                : listen ? Lang.T("Слушаю имя, микрофон всегда открыт", "Listening for wake word, mic stays open") : Lang.T("Выключено, зовите кнопкой", "Off, trigger via hotkey");
             string prov = (string?)(Read()["llm"] as JsonObject)?["provider"] ?? "none";
             bool npu = prov == "npu";
             // the switch only loads / unloads the local Gemma: with any other variant it would stay grey for nothing
             GemmaRow.Visibility = GemmaLine.Visibility = npu ? Visibility.Visible : Visibility.Collapsed;
             GemmaSwitch.IsEnabled = npu;
-            GemmaTitle.Text = npu ? "Gemma загружена" : "Языковая модель";
+            GemmaTitle.Text = npu ? Lang.T("Gemma загружена", "Gemma loaded") : Lang.T("Языковая модель", "Language model");
             bool gemma = Stack.GemmaWanted;
             GemmaSwitch.IsChecked = npu && gemma;
-            GemmaSub.Text = !npu ? (prov == "none" ? "Без модели: команды и ответы из интернета" : "Внешняя модель, настраивается на вкладке «Помощник»")
-                : App.GemmaLoaded ? "В памяти, около 3.8 ГБ. Выключите, чтобы освободить" : gemma ? "Загружается…" : "Выгружена: простые команды работают, разговор нет";
+            GemmaSub.Text = !npu ? (prov == "none" ? Lang.T("Без модели: команды и ответы из интернета", "No model: built-in commands and web answers") : Lang.T("Внешняя модель, настраивается на вкладке «Помощник»", "External model, configured on the Assistant tab"))
+                : App.GemmaLoaded ? Lang.T("В памяти, около 3.8 ГБ. Выключите, чтобы освободить", "In RAM (~3.8 GB). Turn off to free memory") : gemma ? Lang.T("Загружается…", "Loading...") : Lang.T("Выгружена: простые команды работают, разговор нет", "Unloaded: built-in commands work, free chat off");
             StatusText.Text = "";
         }
 
@@ -351,11 +385,11 @@ namespace ClawVoice
             bool assistant = AssistantOn, one = assistant && (bool?)Read()["one_button"] == true;
             KeysModeBox.Visibility = assistant ? Visibility.Visible : Visibility.Collapsed;
             (one ? KeysOne : KeysTwo).IsChecked = true;
-            HotkeyDictLabel.Text = one ? "Кнопка" : "Диктовка";
+            HotkeyDictLabel.Text = one ? Lang.T("Кнопка", "Button") : Lang.T("Диктовка", "Dictation");
             var row = one ? Visibility.Collapsed : Visibility.Visible;
             HotkeyCmdLabel.Visibility = HotkeyGemma.Visibility = row;
-            HotkeyHint.Text = one ? "Коротко нажать: команда. Держать: диктовка."
-                                  : "Диктовку держат, команду нажимают. Кнопку на корпусе назначьте на то же сочетание в её утилите.";
+            HotkeyHint.Text = one ? Lang.T("Коротко нажать: команда. Держать: диктовка.", "Tap: command. Hold: dictation.")
+                                  : Lang.T("Диктовку держат, команду нажимают. Кнопку на корпусе назначьте на то же сочетание в её утилите.", "Hold for dictation, tap for commands. Map a rear paddle to the same shortcut in its utility.");
         }
 
         void Capture(Button b)
@@ -380,7 +414,7 @@ namespace ClawVoice
             if (_capturing == null) { _captureTimer.Stop(); return; }
             double left = (_captureUntil - DateTime.Now).TotalSeconds;
             if (left <= 0) { StopCapture(); return; }
-            _capturing.Content = $"Нажмите сочетание…  {Math.Ceiling(left):0}";
+            _capturing.Content = Lang.F("Str_PressCombo", Math.Ceiling(left));
         }
 
         void StopCapture()
@@ -407,14 +441,16 @@ namespace ClawVoice
         /// "Ctrl+Shift+M" by hand still works). A plain key without a modifier is typed as text; Backspace clears.</summary>
         void CmdArgPlaceholder()
         {
-            bool keys = CmdDo.SelectedIndex >= 0 && Actions[CmdDo.SelectedIndex].Arg == "keys";
-            CmdArgHint.Text = "Введите сочетание клавиш";
+            var actions = GetActions();
+            bool keys = CmdDo.SelectedIndex >= 0 && CmdDo.SelectedIndex < actions.Length && actions[CmdDo.SelectedIndex].Arg == "keys";
+            CmdArgHint.Text = Lang.S("Str_CmdArgHint");
             CmdArgHint.Visibility = keys && CmdArg.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
         void OnCmdArgKey(object sender, KeyEventArgs e)
         {
-            if (CmdDo.SelectedIndex < 0 || Actions[CmdDo.SelectedIndex].Arg != "keys") return;
+            var actions = GetActions();
+            if (CmdDo.SelectedIndex < 0 || CmdDo.SelectedIndex >= actions.Length || actions[CmdDo.SelectedIndex].Arg != "keys") return;
             Key key = e.Key == Key.System ? e.SystemKey : e.Key;
             bool win = Keyboard.IsKeyDown(Key.LWin) || Keyboard.IsKeyDown(Key.RWin);
             if (Keyboard.Modifiers == ModifierKeys.None && !win && key is not (>= Key.F1 and <= Key.F24)) return;
@@ -435,7 +471,7 @@ namespace ClawVoice
             bool lone = key is >= Key.F13 and <= Key.F24 || key is Key.Pause or Key.Scroll;  // keys nobody types
             if (mods == ModifierKeys.None && !win && !lone)
             {
-                HotkeyHint.Text = "Нужен хотя бы один модификатор (Ctrl, Alt, Shift, Win) или F13–F24 / Pause";
+                HotkeyHint.Text = Lang.S("Str_NeedModifier");
                 return;
             }
             string combo = (win ? "Win+" : "") + (mods.HasFlag(ModifierKeys.Control) ? "Ctrl+" : "") +
@@ -443,14 +479,14 @@ namespace ClawVoice
             var other = _capturing == HotkeyDictation ? HotkeyGemma : HotkeyDictation;
             if (string.Equals(other.Content as string, combo, StringComparison.OrdinalIgnoreCase))
             {
-                HotkeyHint.Text = "Это сочетание уже занято другой кнопкой";
+                HotkeyHint.Text = Lang.S("Str_ComboBusy");
                 return;
             }
             Set(_capturing == HotkeyDictation ? "hotkey_dictation" : "hotkey_gemma", combo);
             _capturing = null;
             _captureTimer.Stop();
             ShowHotkeys();
-            HotkeyHint.Text = $"Сохранено: {combo}. Работает через секунду; если занято другой программой, останется старое";
+            HotkeyHint.Text = Lang.F("Str_ComboSaved", combo);
             _ = _clawButtons.Refresh();  // the back buttons now differ: the panel offers to update them
         }
 
@@ -478,7 +514,7 @@ namespace ClawVoice
             if (_voiceLoaded) return;
             _voiceLoaded = true;
             _loading = true;
-            var voices = new List<string> { "Голос системы по умолчанию" };
+            var voices = new List<string> { Lang.S("Str_SysDefaultVoice") };
             voices.AddRange(Voices.Installed());
             voices.AddRange(SileroItems());
             VoiceBox.ItemsSource = voices;
@@ -496,12 +532,12 @@ namespace ClawVoice
             if (MicBox.ItemsSource == null)
             {
                 _loading = true;
-                MicBox.ItemsSource = new List<string> { "Загружаю список…" };
+                MicBox.ItemsSource = new List<string> { Lang.S("Str_LoadingList") };
                 MicBox.SelectedIndex = 0;
                 _loading = false;
             }
             var r = await Task.Run(() => Stack.Cli("mics"));
-            var mics = new List<string> { "Микрофон по умолчанию" };
+            var mics = new List<string> { Lang.S("Str_DefaultMic") };
             if (r["devices"] is JsonArray arr) mics.AddRange(arr.Select(x => (string)x!));
             string current = (string?)Read()["mic_device"] ?? "";
             _loading = true;
@@ -515,8 +551,7 @@ namespace ClawVoice
         void MicFxHint()
         {
             bool off = MicProcHw.IsChecked == true && SysFxOff();
-            MicProcHint.Text = off ? "«Улучшение звука» выключено. Для диктовки лучше «Эффекты устройства по умолчанию»."
-                                   : "Аппаратная работает, если драйвер это умеет, иначе как обычная.";
+            MicProcHint.Text = off ? Lang.S("Str_MicFxOff") : Lang.S("Str_MicFxOk");
             MicProcHint.Foreground = (System.Windows.Media.Brush)FindResource(off ? "Danger" : "Sub");
         }
 
@@ -554,16 +589,16 @@ namespace ClawVoice
             (m == "always" ? MicReadyAlways : m == "press" ? MicReadyPress : MicReadyLinger).IsChecked = true;
             MicReadyHint.Text = m switch
             {
-                "always" => "Микрофон открыт постоянно, в том числе от батареи. Это расходует заряд. В трее горит значок микрофона",
-                "press" => "Микрофон открыт только пока нажата кнопка",
-                _ => "После нажатия микрофон открыт ещё 5 минут, в трее горит значок микрофона",
+                "always" => Lang.S("Str_MicReadyAlwaysHint"),
+                "press" => Lang.S("Str_MicReadyPressHint"),
+                _ => Lang.S("Str_MicReadyLingerHint"),
             };
         }
 
         void SaveName()
         {
             string name = NameBox.Text.Trim();
-            if (name.Length < 2) { NameHint.Text = "Имя слишком короткое"; return; }
+            if (name.Length < 2) { NameHint.Text = Lang.S("Str_NameShort"); return; }
             var names = (Read()["wake_names"] as JsonArray)?.Select(x => (string)x!).ToList() ?? new List<string>();
             string low = name.ToLowerInvariant();
             // a new name starts its own list: the old name's spellings kept waking the assistant on the old name
@@ -571,12 +606,14 @@ namespace ClawVoice
             if (!names.Contains(low)) names.Insert(0, low);
             Set("assistant_name", name);
             Set("wake_names", new JsonArray(names.Select(n => (JsonNode)n!).ToArray()));
-            NameHint.Text = $"Готово: зовите «{name}, …». Чтобы имя узнавалось лучше, нажмите «Тренировать имя».";
+            NameHint.Text = Lang.F("Str_NameSaved", name);
         }
 
         // ---------------- model page
 
-        const string GuideUrl = "https://github.com/carbonumbrella/sayso/blob/main/docs/ИНСТРУКЦИЯ.md";
+        static string GuideUrl() => Lang.T(
+            "https://github.com/carbonumbrella/sayso/blob/main/docs/ИНСТРУКЦИЯ.md",
+            "https://github.com/carbonumbrella/sayso#readme");
         const string GeminiUrl = "https://generativelanguage.googleapis.com/v1beta/openai", GeminiModel = "gemini-3.5-flash-lite";
         bool _gemmaHere;
 
@@ -586,15 +623,14 @@ namespace ClawVoice
             ServerFields.Visibility = external ? Visibility.Visible : Visibility.Collapsed;
             GeminiKeyBtn.Visibility = ProvCloud.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
             NpuFields.Visibility = ProvNpu.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-            GemmaState.Text = _gemmaHere ? "Gemma скачана. Включается тумблером на вкладке «Основное»."
-                : "Gemma ещё не скачана (3.3 ГБ). Нужен бесплатный аккаунт Hugging Face, где принята лицензия Gemma, и его токен.";
+            GemmaState.Text = _gemmaHere ? Lang.S("Str_GemmaHere") : Lang.S("Str_GemmaMissing");
             GemmaGet.Visibility = _gemmaHere ? Visibility.Collapsed : Visibility.Visible;
             ProvHint.Text = ProvNone.IsChecked == true ? (OfflineSwitch.IsChecked == true  // offline + no model: commands only
-                    ? "Только команды: ответы карточкой, без голоса. Интернета и свободного разговора нет."
-                    : "Команды, плагины и ответы из интернета работают без модели. Свободного разговора нет.")
-                : ProvNpu.IsChecked == true ? "Gemma 3 4B прямо на этом компьютере, без интернета. Около 4 ГБ памяти, устройство выбирается ниже."
-                : ProvServer.IsChecked == true ? "Свой сервер: Ollama (http://127.0.0.1:11434), LM Studio (http://127.0.0.1:1234), llama.cpp."
-                : "Облачная модель. Бесплатный Gemini: адрес и модель уже подставлены, нужен только ключ. Фразы для модели уходят в интернет.";
+                    ? Lang.S("Str_ProvNoneOffline")
+                    : Lang.S("Str_ProvNoneOnline"))
+                : ProvNpu.IsChecked == true ? Lang.S("Str_ProvNpuHint")
+                : ProvServer.IsChecked == true ? Lang.S("Str_ProvServerHint")
+                : Lang.S("Str_ProvCloudHint");
             if (ProvServer.IsChecked == true && (string.IsNullOrWhiteSpace(UrlBox.Text) || UrlBox.Text.Contains(":8081")))
                 UrlBox.Text = "http://127.0.0.1:11434";
             if (ProvCloud.IsChecked == true && (string.IsNullOrWhiteSpace(UrlBox.Text) || UrlBox.Text.Contains("127.0.0.1")))
@@ -622,25 +658,25 @@ namespace ClawVoice
         {
             Set("llm_device", dev);
             if (!App.GemmaLoaded && !Stack.GemmaWanted) return;
-            GemmaState.Text = "Перезагружаю Gemma на новом устройстве, это до полуминуты…";
+            GemmaState.Text = Lang.S("Str_GemmaReloading");
             Task.Run(() => { AppRef.SetGemma(false); System.Threading.Thread.Sleep(1500); AppRef.SetGemma(true); });
         }
 
         async Task GetGemma()
         {
             string token = HfTokenBox.Password.Trim();
-            if (token.Length == 0) { GemmaState.Text = "Вставьте токен Hugging Face."; return; }
+            if (token.Length == 0) { GemmaState.Text = Lang.S("Str_PasteHfToken"); return; }
             GemmaGetBtn.IsEnabled = false;
-            GemmaState.Text = "Скачиваю Gemma, 3.3 ГБ. Это может занять от нескольких минут до получаса, окно можно закрыть позже…";
+            GemmaState.Text = Lang.S("Str_GemmaDl");
             var progress = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-            progress.Tick += (_, _) => { if (ReadProgress("gemma") is { } p) GemmaState.Text = $"Скачиваю Gemma: {p}. Окно можно закрыть позже."; };
+            progress.Tick += (_, _) => { if (ReadProgress("gemma") is { } p) GemmaState.Text = Lang.F("Str_GemmaDlProg", p); };
             progress.Start();
             _gemmaBusy = true;
             var r = await Task.Run(() => Stack.Cli("gemma-download", token, 3 * 3600 * 1000));
             _gemmaBusy = false;
             progress.Stop();
             HfTokenBox.Password = "";  // (greys the button again: a new try needs the token pasted again)
-            if (r["error"] is { } err) { GemmaState.Text = "Не скачалась: " + err; return; }
+            if (r["error"] is { } err) { GemmaState.Text = Lang.F("Str_NotDownloaded", err); return; }
             _gemmaHere = true;
             ModelFields();
         }
@@ -657,14 +693,14 @@ namespace ClawVoice
             {
                 var r = Stack.Cli("secret llm_api_key", KeyBox.Password);
                 KeyBox.Password = "";
-                if (r["error"] is { } err) { ModelStatus.Text = "Ключ не сохранён: " + err; return; }
+                if (r["error"] is { } err) { ModelStatus.Text = Lang.F("Str_KeyNotSaved", err); return; }
             }
             bool unlocked = !AssistantOn;
             Set("assistant", true);  // a dictation-only install gets the assistant once a variant is chosen here
             Gate();
             ShowModelNow();
-            ModelStatus.Text = "Сохранено. " + (unlocked ? "Помощник включён. " : "") +
-                               (prov == "npu" ? "Gemma включается тумблером на вкладке «Основное»." : "");
+            ModelStatus.Text = Lang.S("Str_Saved") + (unlocked ? Lang.S("Str_AssistantOnAdded") : "") +
+                               (prov == "npu" ? Lang.S("Str_GemmaToggleHint") : "");
             if (prov != "npu" && Stack.GemmaWanted) Task.Run(() => AppRef.SetGemma(false));  // free the NPU memory
         }
 
@@ -680,7 +716,7 @@ namespace ClawVoice
             bool on = !commandsOnly && (bool?)s["speak_answers"] != false;
             SpeakSwitch.IsEnabled = !commandsOnly;
             SpeakSwitch.IsChecked = on;
-            SpeakHint.Text = on ? "Ответы читаются выбранным голосом" : "Ответы только на карточке, без голоса";  // why it is greyed: the "?"
+            SpeakHint.Text = on ? Lang.S("Str_SpeakHintOn") : Lang.S("Str_SpeakHintOff");  // why it is greyed: the "?"
             foreach (var c in new Control[] { VoiceBox, VoiceTestBtn, RateSlider, VolumeSlider })
             {
                 c.IsEnabled = on;
@@ -690,7 +726,7 @@ namespace ClawVoice
             bool cmd = (bool?)s["speak_commands"] == true;
             SpeakCmdSwitch.IsEnabled = on;
             SpeakCmdSwitch.IsChecked = on && cmd;
-            SpeakCmdHint.Text = !on ? "Нужен включённый голос ответов" : cmd ? "Команды подтверждаются голосом" : "Команды только на карточке";
+            SpeakCmdHint.Text = !on ? Lang.S("Str_SpeakCmdNeedVoice") : cmd ? Lang.S("Str_SpeakCmdOn") : Lang.S("Str_SpeakCmdOff");
         }
 
         void ShowModelNow()
@@ -701,13 +737,13 @@ namespace ClawVoice
             string prov = (string?)llm["provider"] ?? "none", model = (string?)llm["model"] ?? "";
             bool blocked = (bool?)s["offline"] == true && prov is "cloud" or "server";  // offline mode turns them off
             bool on = prov != "none" && AssistantOn && !blocked;
-            string dev = ((string?)s["llm_device"] ?? "auto") switch { "NPU" => "NPU", "GPU" => "видеокарта", "CPU" => "процессор", _ => "авто" };
-            ModelNow.Text = !AssistantOn ? "Помощник выключен: установлена только диктовка"
-                : blocked ? (prov == "cloud" ? "Облако выключено" : "Свой сервер выключен") + " режимом «Полностью офлайн»: команды работают без модели"
-                : prov == "cloud" ? $"✓  Подключено: облако, {(model.Length > 0 ? model : "модель не указана")}"
-                : prov == "server" ? $"✓  Подключено: свой сервер, {(model.Length > 0 ? model : (string?)llm["url"] ?? "")}"
-                : prov == "npu" ? $"✓  Подключено: Gemma на этом компьютере ({dev}), {(App.GemmaLoaded ? "загружена" : Stack.GemmaWanted ? "загружается" : "выгружена")}"
-                : "Без модели: команды работают, свободного разговора нет";
+            string dev = ((string?)s["llm_device"] ?? "auto") switch { "NPU" => "NPU", "GPU" => Lang.T("видеокарта", "GPU"), "CPU" => Lang.T("процессор", "CPU"), _ => Lang.T("авто", "auto") };
+            ModelNow.Text = !AssistantOn ? Lang.S("Str_ModelAssistantOff")
+                : blocked ? (prov == "cloud" ? Lang.S("Str_ModelCloudBlocked") : Lang.S("Str_ModelServerBlocked")) + Lang.S("Str_ModelOfflineSuffix")
+                : prov == "cloud" ? Lang.F("Str_ModelCloudOn", model.Length > 0 ? model : Lang.S("Str_ModelUnnamed"))
+                : prov == "server" ? Lang.F("Str_ModelServerOn", model.Length > 0 ? model : (string?)llm["url"] ?? "")
+                : prov == "npu" ? Lang.F("Str_ModelNpuOn", dev, App.GemmaLoaded ? Lang.S("Str_GemmaLoaded") : Stack.GemmaWanted ? Lang.S("Str_GemmaLoading") : Lang.S("Str_GemmaUnloaded"))
+                : Lang.S("Str_ModelNone");
             var green = System.Windows.Media.Color.FromRgb(0x3F, 0xB9, 0x6E);
             ModelNow.Foreground = on ? new System.Windows.Media.SolidColorBrush(green) : (System.Windows.Media.Brush)FindResource("Sub");
             ModelNowBox.BorderBrush = on ? new System.Windows.Media.SolidColorBrush(green) : (System.Windows.Media.Brush)FindResource("Border");
@@ -723,7 +759,7 @@ namespace ClawVoice
             foreach (var rb in new[] { ProvServer, ProvCloud })
             {
                 rb.IsEnabled = !off;
-                rb.ToolTip = off ? "Выключено: включён режим «Полностью офлайн»" : null;
+                rb.ToolTip = off ? Lang.S("Str_OfflineDisabledTip") : null;
             }
             if (off && (ProvServer.IsChecked == true || ProvCloud.IsChecked == true))
             {
@@ -735,10 +771,10 @@ namespace ClawVoice
         async Task TestModel()
         {
             SaveModel();
-            ModelStatus.Text = "Спрашиваю модель…";
+            ModelStatus.Text = Lang.S("Str_AskingModel");
             var r = await Task.Run(() => Stack.Cli("llm-test", null, 120000));
-            ModelStatus.Text = r["error"] is { } err ? "Не ответила: " + err : $"Ответила за {r["seconds"]} с: «{r["text"]}»";
-            Toast(r["error"] is null ? $"Модель работает, ответила за {r["seconds"]} с" : ModelStatus.Text, r["error"] is null);
+            ModelStatus.Text = r["error"] is { } err ? Lang.F("Str_NoReply", err) : Lang.F("Str_RepliedIn", r["seconds"]!, r["text"]!);
+            Toast(r["error"] is null ? Lang.F("Str_ModelWorksIn", r["seconds"]!) : ModelStatus.Text, r["error"] is null);
         }
 
         async Task SetCity()
@@ -746,9 +782,9 @@ namespace ClawVoice
             string city = CityBox.Text.Trim();
             if (city.Length == 0) return;
             CityBtn.IsEnabled = false;
-            CityNow.Text = "Ищу…";
+            CityNow.Text = Lang.S("Str_Searching");
             var r = await Task.Run(() => Stack.Cli("location " + Stack.Quote(city)));
-            CityNow.Text = (string?)r["text"] ?? "Не получилось: " + r["error"];
+            CityNow.Text = (string?)r["text"] ?? Lang.F("Str_Failed", r["error"]!);
             CityBtn.IsEnabled = true;
         }
 
@@ -759,7 +795,7 @@ namespace ClawVoice
                 var j = JsonNode.Parse(File.ReadAllText(Stack.LocationFile))!;
                 return $"{j["name"]}, {j["country"]}";
             }
-            catch { return "не задан"; }
+            catch { return Lang.S("Str_CityNotSet"); }
         }
 
         // ---------------- telegram page
@@ -784,63 +820,66 @@ namespace ClawVoice
         async Task TgLink()
         {
             string token = TgTokenBox.Password.Trim(), chat = TgChatBox.Text.Trim();
-            if (chat.Length > 0 && !long.TryParse(chat, out _)) { TgStatus.Text = "ID чата это число, например 123456789"; return; }
-            if (token.Length == 0 && chat.Length == 0) { TgStatus.Text = "Вставьте токен бота от @BotFather"; return; }
-            if (token.Length > 0 && token.Length < 20) { TgStatus.Text = "Это не похоже на токен бота от @BotFather"; return; }
+            if (chat.Length > 0 && !long.TryParse(chat, out _)) { TgStatus.Text = Lang.S("Str_ChatIdNum"); return; }
+            if (token.Length == 0 && chat.Length == 0) { TgStatus.Text = Lang.S("Str_PasteBotToken"); return; }
+            if (token.Length > 0 && token.Length < 20) { TgStatus.Text = Lang.S("Str_BadBotToken"); return; }
             if (chat.Length > 0)  // a known chat id: nothing to wait for
             {
                 if (token.Length > 0)
                 {
                     var s = await Task.Run(() => Stack.Cli("secret telegram_token", token));
-                    if (s["error"] is { } e) { TgStatus.Text = "Токен не сохранён: " + e; return; }
+                    if (s["error"] is { } e) { TgStatus.Text = Lang.F("Str_TokenNotSaved", e); return; }
                     TgTokenBox.Password = "";
                 }
                 Set("telegram_chat_id", long.Parse(chat));
-                TgStatus.Text = $"Сохранено: чат {chat}. Нажмите «Отправить проверку».";
+                TgStatus.Text = Lang.F("Str_ChatSaved", chat);
                 Toast(TgStatus.Text, true);
                 return;
             }
-            TgStatus.Text = "Жду сообщение боту (до 20 секунд): напишите ему /start или что угодно…";
+            TgStatus.Text = Lang.S("Str_TgWaiting");
             var r = await Task.Run(() => Stack.Cli("tg-link " + Stack.Quote(token)));
             TgTokenBox.Password = "";
             if (r["chat_id"] is { } id) TgChatBox.Text = id.ToString();
-            TgStatus.Text = r["error"] is { } err ? "Не получилось: " + err
-                : r["chat_id"] is null ? "Токен сохранён, но сообщения боту не пришло. Напишите ему что угодно и нажмите «Привязать» ещё раз или впишите ID чата вручную."
-                : $"Привязано: {r["name"]} (чат {r["chat_id"]}). ID можно скопировать из поля.";
+            TgStatus.Text = r["error"] is { } err ? Lang.F("Str_Failed", err)
+                : r["chat_id"] is null ? Lang.S("Str_TgNoMsg")
+                : Lang.F("Str_TgLinked", r["name"]!, r["chat_id"]!);
             Toast(TgStatus.Text, r["error"] is null && r["chat_id"] is not null);
         }
 
         // ---------------- commands page (JSON file, same format as commands.py)
 
         sealed record Act(string Do, string Title, string Arg, string ArgTitle);
-        static readonly Act[] Actions =
+        static Act[] GetActions() => new Act[]
         {
-            new("open_app", "Открыть программу", "app", "ПРОГРАММА (НАЗВАНИЕ ИЛИ ПУТЬ)"),
-            new("open_url", "Открыть сайт", "url", "АДРЕС ({*} = ХВОСТ ФРАЗЫ)"),
-            new("open_folder", "Открыть папку", "path", "ПАПКА"),
-            new("hotkey", "Нажать сочетание клавиш", "keys", "СОЧЕТАНИЕ КЛАВИШ"),
-            new("type_text", "Напечатать текст", "text", "ТЕКСТ ({*} = ХВОСТ ФРАЗЫ)"),
-            new("webhook", "Вызвать webhook", "url", "АДРЕС WEBHOOK"),
-            new("script", "Команда PowerShell (с подтверждением)", "command", "КОМАНДА POWERSHELL"),
-            new("say", "Только ответить", "reply", "НЕ НУЖЕН"),
+            new("open_app", Lang.S("Str_ActOpenApp"), "app", Lang.S("Str_ArgApp")),
+            new("open_url", Lang.S("Str_ActOpenUrl"), "url", Lang.S("Str_ArgUrl")),
+            new("open_folder", Lang.S("Str_ActOpenFolder"), "path", Lang.S("Str_ArgFolder")),
+            new("hotkey", Lang.S("Str_ActHotkey"), "keys", Lang.S("Str_ArgKeys")),
+            new("type_text", Lang.S("Str_ActTypeText"), "text", Lang.S("Str_ArgText")),
+            new("webhook", Lang.S("Str_ActWebhook"), "url", Lang.S("Str_ArgWebhook")),
+            new("script", Lang.S("Str_ActScript"), "command", Lang.S("Str_ArgScript")),
+            new("say", Lang.S("Str_ActSay"), "reply", Lang.S("Str_ArgNone")),
         };
         List<JsonObject> _cmds = new();
 
         static string CmdFile()
         {
-            string lang = (string?)Read()["language"] ?? "ru";
-            return Path.Combine(Stack.UserCommandsDir, (lang == "auto" ? "ru" : lang) + ".json");
+            string lang = (string?)Read()["language"] ?? "auto";
+            if (lang == "auto") lang = Lang.IsRu ? "ru" : "en";
+            return Path.Combine(Stack.UserCommandsDir, lang + ".json");
         }
 
         void CmdFill()
         {
+            _cmds.Clear();
             try { _cmds = JsonNode.Parse(File.ReadAllText(CmdFile()))!.AsArray().OfType<JsonObject>().Select(o => (JsonObject)o.DeepClone()).ToList(); }
             catch { }
+            var actions = GetActions();
             int sel = CmdList.SelectedIndex;
             CmdList.ItemsSource = _cmds.Select(c =>
             {
                 string say = (c["say"] as JsonArray)?.FirstOrDefault()?.ToString() ?? "?";
-                string act = Actions.FirstOrDefault(a => a.Do == (string?)c["do"])?.Title ?? (string?)c["do"] ?? "";
+                string act = actions.FirstOrDefault(a => a.Do == (string?)c["do"])?.Title ?? (string?)c["do"] ?? "";
                 return $"{say}\n   {act}";
             }).ToList();
             CmdList.SelectedIndex = _cmds.Count == 0 ? -1 : Math.Clamp(sel, 0, _cmds.Count - 1);
@@ -851,10 +890,11 @@ namespace ClawVoice
             int i = CmdList.SelectedIndex;
             if (i < 0 || i >= _cmds.Count) return;
             var c = _cmds[i];
+            var actions = GetActions();
             CmdSay.Text = string.Join("\n", (c["say"] as JsonArray)?.Select(x => x?.ToString()) ?? Array.Empty<string>());
-            int a = Math.Max(0, Array.FindIndex(Actions, x => x.Do == (string?)c["do"]));
+            int a = Math.Max(0, Array.FindIndex(actions, x => x.Do == (string?)c["do"]));
             CmdDo.SelectedIndex = a;
-            CmdArg.Text = Actions[a].Arg == "reply" ? "" : (string?)c[Actions[a].Arg] ?? "";
+            CmdArg.Text = actions[a].Arg == "reply" ? "" : (string?)c[actions[a].Arg] ?? "";
             CmdReply.Text = (string?)c["reply"] ?? "";
             CmdStatus.Text = "";
         }
@@ -862,17 +902,18 @@ namespace ClawVoice
         void CmdSave()
         {
             int i = CmdList.SelectedIndex;
-            if (i < 0 || CmdDo.SelectedIndex < 0) { CmdStatus.Text = "Выберите команду слева или создайте новую"; return; }
+            var actions = GetActions();
+            if (i < 0 || CmdDo.SelectedIndex < 0) { CmdStatus.Text = Lang.S("Str_CmdPick"); return; }
             var phrases = CmdSay.Text.Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
-            if (phrases.Length == 0) { CmdStatus.Text = "Нужна хотя бы одна фраза"; return; }
-            var act = Actions[CmdDo.SelectedIndex];
+            if (phrases.Length == 0) { CmdStatus.Text = Lang.S("Str_CmdNeedPhrase"); return; }
+            var act = actions[CmdDo.SelectedIndex];
             var c = new JsonObject { ["say"] = new JsonArray(phrases.Select(p => (JsonNode)p!).ToArray()), ["do"] = act.Do };
             if (act.Arg != "reply") c[act.Arg] = CmdArg.Text.Trim();
             if (CmdReply.Text.Trim().Length > 0) c["reply"] = CmdReply.Text.Trim();
             _cmds[i] = c;
             CmdWrite();
             CmdFill();
-            CmdStatus.Text = "Сохранено, работает сразу";
+            CmdStatus.Text = Lang.S("Str_CmdSaved");
         }
 
         void CmdWrite()
@@ -888,8 +929,8 @@ namespace ClawVoice
             if (phrase.Length == 0) return;
             var r = await Task.Run(() => Stack.Cli("match " + Stack.Quote(phrase)));
             CmdStatus.Text = r["command"] is JsonObject c
-                ? $"Сработает: «{(c["say"] as JsonArray)?.FirstOrDefault()}»" + ((string?)r["tail"] is { Length: > 0 } t ? $", хвост «{t}»" : "")
-                : "Ни одна моя команда не подходит: фразу разберут встроенные команды или модель";
+                ? Lang.F("Str_CmdMatch", (c["say"] as JsonArray)?.FirstOrDefault()?.ToString() ?? "") + ((string?)r["tail"] is { Length: > 0 } t ? Lang.F("Str_CmdMatchTail", t) : "")
+                : Lang.S("Str_CmdNoMatch");
         }
 
         // ---------------- plugins page
@@ -898,17 +939,20 @@ namespace ClawVoice
         {
             var disabled = (Read()["plugins_disabled"] as JsonArray)?.Select(x => (string)x!).ToHashSet() ?? new HashSet<string>();
             var rows = new List<FrameworkElement>();
-            foreach (var (dir, kind) in new[] { (Stack.BuiltinPluginsDir, "встроенный"), (Stack.UserPluginsDir, "свой") })
+            foreach (var (dir, kind) in new[] { (Stack.BuiltinPluginsDir, Lang.S("Str_PlugBuiltin")), (Stack.UserPluginsDir, Lang.S("Str_PlugUser")) })
             {
                 if (!Directory.Exists(dir)) continue;
                 foreach (string f in Directory.GetFiles(dir, "*.py").OrderBy(x => x))
                 {
                     string name = Path.GetFileNameWithoutExtension(f);
                     if (name.StartsWith("_")) continue;
-                    // ABOUT = "..." in the plugin is its user-facing description; else its first comment line
-                    var aboutLine = File.ReadLines(f).Select(l => System.Text.RegularExpressions.Regex.Match(l, "^ABOUT\\s*=\\s*\"(.*)\""))
-                                        .FirstOrDefault(m => m.Success);
-                    string about = aboutLine?.Groups[1].Value ?? File.ReadLines(f).FirstOrDefault()?.TrimStart('#', ' ') ?? "";
+                    // ABOUT_EN / ABOUT in the plugin is its user-facing description; else its first comment line
+                    var lines = File.ReadAllLines(f);
+                    string? aboutEn = lines.Select(l => System.Text.RegularExpressions.Regex.Match(l, "^ABOUT_EN\\s*=\\s*\"(.*)\""))
+                                           .FirstOrDefault(m => m.Success)?.Groups[1].Value;
+                    string? aboutRu = lines.Select(l => System.Text.RegularExpressions.Regex.Match(l, "^ABOUT\\s*=\\s*\"(.*)\""))
+                                           .FirstOrDefault(m => m.Success)?.Groups[1].Value;
+                    string about = (!Lang.IsRu ? aboutEn : null) ?? aboutRu ?? lines.FirstOrDefault()?.TrimStart('#', ' ') ?? "";
                     var sw = new CheckBox { Style = (Style)FindResource("Switch"), IsChecked = !disabled.Contains(name),
                                             HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
                     sw.Click += (_, _) => TogglePlugin(name, sw.IsChecked == true);
@@ -923,7 +967,7 @@ namespace ClawVoice
                     rows.Add(g);
                 }
             }
-            if (rows.Count == 0) rows.Add(new TextBlock { Text = "Плагинов нет" });
+            if (rows.Count == 0) rows.Add(new TextBlock { Text = Lang.S("Str_NoPlugins") });
             PlugList.ItemsSource = rows;
         }
 
@@ -952,11 +996,11 @@ namespace ClawVoice
             gpu = System.Text.RegularExpressions.Regex.Replace(gpu, @"\s+", " ");
             var names = new List<string>();
             if (found.Contains("NPU")) names.Add("NPU");
-            if (found.Any(d => d.StartsWith("GPU"))) names.Add(gpu.Length > 0 ? $"видеокарта {gpu}" : "видеокарта");
-            names.Add("процессор");
-            string rec = (string?)r["recommend"] switch { "NPU" => "NPU", "GPU" => "видеокарта", _ => "процессор" };
-            HwText.Text = r["error"] is { } err ? "Не удалось определить железо: " + err
-                : $"Найдено: {string.Join(", ", names)}. Рекомендуется: {rec}.";
+            if (found.Any(d => d.StartsWith("GPU"))) names.Add(gpu.Length > 0 ? Lang.T($"видеокарта {gpu}", $"GPU {gpu}") : Lang.T("видеокарта", "GPU"));
+            names.Add(Lang.T("процессор", "CPU"));
+            string rec = (string?)r["recommend"] switch { "NPU" => "NPU", "GPU" => Lang.T("видеокарта", "GPU"), _ => Lang.T("процессор", "CPU") };
+            HwText.Text = r["error"] is { } err ? Lang.F("Str_HwFailed", err)
+                : Lang.F("Str_HwFound", string.Join(", ", names), rec);
             _ = FillModels();
         }
 
@@ -997,23 +1041,23 @@ namespace ClawVoice
             return size == "turbo" && device == "NPU" ? "turbo-npu" : size;
         }
 
-        static readonly (string Key, string Title, string Note)[] ModelCatalog =
+        static (string Key, string Title, string ShortTitle, string Note)[] GetModelCatalog() => new[]
         {
-            ("small", "Быстрая (Whisper small)", "~0.8 ГБ памяти"),
-            ("turbo", "Точная (Whisper turbo) для видеокарты и процессора", "~1.3-2 ГБ памяти"),
-            ("turbo-npu", "Точная (Whisper turbo) для NPU", "первый запуск ~6 мин, ~2 ГБ памяти"),
-            ("gemma", "Gemma 3 4B, языковая модель", "~4 ГБ памяти, нужен токен"),
+            ("small", Lang.S("Str_ModSmallTitle"), Lang.S("Str_ModSmallShort"), Lang.S("Str_ModSmallNote")),
+            ("turbo", Lang.S("Str_ModTurboTitle"), Lang.S("Str_ModTurboShort"), Lang.S("Str_ModTurboNote")),
+            ("turbo-npu", Lang.S("Str_ModTurboNpuTitle"), Lang.S("Str_ModTurboShort"), Lang.S("Str_ModTurboNpuNote")),
+            ("gemma", Lang.S("Str_ModGemmaTitle"), "Gemma 3 4B", Lang.S("Str_ModGemmaNote")),
         };
 
         async Task FillModels()
         {
             var m = await Task.Run(() => Stack.Cli("models"));
-            if (m["error"] is { } err) { ModelsStatus.Text = "Не удалось прочитать модели: " + err; return; }
+            if (m["error"] is { } err) { ModelsStatus.Text = Lang.F("Str_ModelsReadErr", err); return; }
             _models = m;
             var info = m["info"] as JsonObject ?? new JsonObject();
             string preparing = (string?)(m["state"] as JsonObject)?["preparing"] ?? "";
             ModelRows.Children.Clear();
-            foreach (var (key, title, note) in ModelCatalog)
+            foreach (var (key, title, _, note) in GetModelCatalog())
             {
                 if (info[key] is not JsonObject mi) continue;
                 if (key == "turbo-npu" && !_hasNpu && (bool?)mi["installed"] != true) continue;
@@ -1024,14 +1068,14 @@ namespace ClawVoice
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 var texts = new StackPanel { Margin = new Thickness(0, 0, 10, 0) };
                 texts.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
-                string state = !installed ? "не скачана" : preparing == key ? "готовится для NPU" : active ? "используется" : "скачана";
+                string state = !installed ? Lang.S("Str_ModNotDl") : preparing == key ? Lang.S("Str_ModPrepNpu") : active ? Lang.S("Str_ModActive") : Lang.S("Str_ModDl");
                 var sub = new TextBlock { Text = $"{FormatMb((int?)mi["mb"] ?? 0)}, {state}. {char.ToUpper(note[0]) + note[1..]}", FontSize = 12, TextWrapping = TextWrapping.Wrap };
                 sub.SetResourceReference(TextBlock.ForegroundProperty, "Sub");
                 texts.Children.Add(sub);
                 row.Children.Add(texts);
                 var btn = new Button { Style = (Style)FindResource("Flat"), Height = 30, FontSize = 12, VerticalAlignment = VerticalAlignment.Center,
-                                       Content = installed ? "Удалить" : "Скачать", IsEnabled = !_modelBusy && !active && preparing != key };
-                if (active) btn.ToolTip = "Сейчас используется: сначала выберите другую модель";
+                                       Content = installed ? Lang.S("Str_Delete") : Lang.S("Str_Download"), IsEnabled = !_modelBusy && !active && preparing != key };
+                if (active) btn.ToolTip = Lang.S("Str_ModActiveTip");
                 Grid.SetColumn(btn, 1);
                 _modelBtn[key] = btn;
                 string k = key, dir = (string?)mi["dir"] ?? "";
@@ -1048,7 +1092,9 @@ namespace ClawVoice
         }
 
         // one style with the other texts ("0.8 ГБ", "3.3 ГБ"): decimal point, 1 ГБ = 1000 МБ as the catalog sizes are given
-        static string FormatMb(int mb) => mb >= 1000 ? (mb / 1000.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " ГБ" : $"{mb} МБ";
+        static string FormatMb(int mb) => mb >= 1000
+            ? (mb / 1000.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " " + Lang.S("Str_GB")
+            : $"{mb} {Lang.S("Str_MB")}";
 
         async Task<bool> DownloadModel(string key, string dir, int mb)
         {
@@ -1058,11 +1104,11 @@ namespace ClawVoice
             var progress = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             progress.Tick += (_, _) =>
             {
-                string p = ReadProgress(key) ?? $"{DirMb(path)} из {mb} МБ";
-                ModelsStatus.Text = $"Скачиваю: {p}. Окно можно закрыть, загрузка продолжится.";
+                string p = ReadProgress(key) ?? Lang.F("Str_MbOf", DirMb(path), mb);
+                ModelsStatus.Text = Lang.F("Str_DlBg", p);
                 if (_modelBtn.TryGetValue(key, out var b)) b.Content = p.Split(',')[0];  // "37%" right on the row
             };
-            ModelsStatus.Text = "Скачиваю…";
+            ModelsStatus.Text = Lang.S("Str_Downloading");
             await FillModels();
             if (_modelBtn.TryGetValue(key, out var first)) first.Content = "0%";
             progress.Start();
@@ -1070,7 +1116,7 @@ namespace ClawVoice
             progress.Stop();
             _modelBusy = false;
             bool ok = r["error"] is null;
-            ModelsStatus.Text = ok ? "Модель скачана." : $"Не скачалась: {r["error"]}. Возможно, для скачивания потребуется VPN. Повторите загрузку: скачанное не пропадёт.";
+            ModelsStatus.Text = ok ? Lang.S("Str_ModDone") : Lang.F("Str_ModDlFail", r["error"]!);
             await FillModels();
             return ok;
         }
@@ -1079,10 +1125,10 @@ namespace ClawVoice
         {
             if (_modelBusy) return;
             _modelBusy = true;
-            ModelsStatus.Text = "Удаляю…";
+            ModelsStatus.Text = Lang.S("Str_Deleting");
             var r = await Task.Run(() => Stack.Cli("remove " + key));
             _modelBusy = false;
-            ModelsStatus.Text = r["error"] is { } err ? "Не удалилась: " + err : $"Удалено: {title}.";
+            ModelsStatus.Text = r["error"] is { } err ? Lang.F("Str_NotDeleted", err) : Lang.F("Str_Deleted", title);
             if (key == "gemma") _gemmaHere = r["error"] is not null;
             await FillModels();
         }
@@ -1103,9 +1149,10 @@ namespace ClawVoice
             if (_models["info"]?[key] is JsonObject mi && (bool?)mi["installed"] != true)
             {
                 ShowSttChoice();  // the radio buttons back to what runs now
-                string where = (device == "auto" ? _autoDevice : device) switch { "GPU" => "видеокарты", "CPU" => "процессора", _ => "NPU" };
-                string title = (ModelCatalog.FirstOrDefault(m => m.Key == key).Title ?? key).Split(" для ")[0];  // "Точная (Whisper turbo)"
-                SttAskText.Text = $"Для {where} нужна модель «{title}», {(int?)mi["mb"] ?? 0} МБ. Она не скачана.";
+                string where = (device == "auto" ? _autoDevice : device) switch { "GPU" => Lang.T("видеокарты", "GPU"), "CPU" => Lang.T("процессора", "CPU"), _ => "NPU" };
+                var cat = GetModelCatalog().FirstOrDefault(m => m.Key == key);
+                string title = cat.ShortTitle ?? key;
+                SttAskText.Text = Lang.F("Str_SttNeedModel", where, title, (int?)mi["mb"] ?? 0);
                 _sttAsk = (size, device, key);
                 SttAsk.Visibility = Visibility.Visible;
                 return;
@@ -1141,18 +1188,16 @@ namespace ClawVoice
         /// "готовится" note only while the NPU build of the accurate model is being compiled.</summary>
         string SttStateText(JsonNode state)
         {
-            static string Where(string? d) => d switch { "GPU" => "видеокарте", "CPU" => "процессоре", _ => "NPU" };
-            static string Model(string? dir) => (dir ?? "").Contains("small") ? "быстрая модель" : "точная модель";
+            static string Where(string? d) => d switch { "GPU" => Lang.T("видеокарте", "GPU"), "CPU" => Lang.T("процессоре", "CPU"), _ => "NPU" };
+            static string Model(string? dir) => (dir ?? "").Contains("small") ? Lang.T("быстрая модель", "fast model") : Lang.T("точная модель", "accurate model");
             string dev = (string?)state["device"] ?? "", model = (string?)state["model"] ?? "";
             if ((string?)state["error"] == "no_model")
-                return $"Для {(dev == "GPU" ? "видеокарты" : dev == "CPU" ? "процессора" : "NPU")} нет скачанной модели. Скачайте её справа, в «Скачанных моделях».";
+                return Lang.F("Str_SttNoModel", dev == "GPU" ? Lang.T("видеокарты", "GPU") : dev == "CPU" ? Lang.T("процессора", "CPU") : "NPU");
             if ((string?)state["preparing"] == "turbo-npu")
-                return model.Contains("small")
-                    ? "Работает быстрая модель. Точная для NPU готовится первый раз, около 6 минут, потом включится сама."
-                    : "Точная модель для NPU готовится первый раз, около 6 минут. Диктовка заработает, когда она будет готова.";
+                return model.Contains("small") ? Lang.S("Str_SttPrepSmall") : Lang.S("Str_SttPrepWait");
             string chosen = (string?)Read()["stt_device"] ?? "auto";
-            string moved = chosen != "auto" && chosen != dev ? $" На {Where(chosen)} запустить не удалось, подробности в dictate.log." : "";
-            return $"Готово: {Model(model)} на {Where(dev)}.{moved}";
+            string moved = chosen != "auto" && chosen != dev ? Lang.F("Str_SttMoved", Where(chosen)) : "";
+            return Lang.F("Str_SttReady", Model(model), Where(dev), moved);
         }
 
         /// <summary>The size and device radio buttons from the saved settings.</summary>
@@ -1182,7 +1227,7 @@ namespace ClawVoice
             JsonNode? state = null;
             while ((DateTime.Now - since).TotalSeconds < 120)
             {
-                status.Text = $"{spin[i++ % 4]}  Перезапускаю распознавание, диктовка пока не работает… {(int)(DateTime.Now - since).TotalSeconds} с";
+                status.Text = Lang.F("Str_SttRestarting", spin[i++ % 4], (int)(DateTime.Now - since).TotalSeconds);
                 await Task.Delay(500);
                 try
                 {
@@ -1192,8 +1237,7 @@ namespace ClawVoice
             }
             foreach (var e in locked) e.IsEnabled = true;
             _restarting = false;
-            status.Text = state is null ? "Распознавание долго не запускается. Подробности в dictate.log в папке программы."
-                : SttStateText(state);
+            status.Text = state is null ? Lang.S("Str_SttTimeout") : SttStateText(state);
         }
 
         // ---------------- program folders (system page): settings "app_folders", searched by "открой …"
@@ -1206,7 +1250,7 @@ namespace ClawVoice
             AppFolderRows.Children.Clear();
             if (folders.Count == 0)
             {
-                var none = new TextBlock { Text = "Пока нет: «открой …» знает программы из меню «Пуск».", FontSize = 12, Margin = new Thickness(0, 8, 0, 8), TextWrapping = TextWrapping.Wrap };
+                var none = new TextBlock { Text = Lang.S("Str_NoAppFolders"), FontSize = 12, Margin = new Thickness(0, 8, 0, 8), TextWrapping = TextWrapping.Wrap };
                 none.SetResourceReference(TextBlock.ForegroundProperty, "Sub");
                 AppFolderRows.Children.Add(none);
                 return;
@@ -1218,8 +1262,8 @@ namespace ClawVoice
                 var info = r[folder] as JsonObject;
                 int n = (int?)info?["count"] ?? 0;
                 var names = (info?["names"] as JsonArray)?.Select(x => (string)x!).ToList() ?? new List<string>();
-                string sub = info == null ? "не удалось прочитать" : (bool?)info["exists"] == false ? "папка не найдена"
-                    : n == 0 ? "программ не нашлось" : $"{n} {Plural(n)}: {string.Join(", ", names.Take(6))}{(n > 6 ? "…" : "")}\nНажмите, чтобы увидеть все";
+                string sub = info == null ? Lang.S("Str_FolderUnreadable") : (bool?)info["exists"] == false ? Lang.S("Str_FolderMissing")
+                    : n == 0 ? Lang.S("Str_FolderNoApps") : $"{n} {Plural(n)}: {string.Join(", ", names.Take(6))}{(n > 6 ? "…" : "")}\n{Lang.S("Str_TapToSeeAll")}";
                 var row = new Grid { Margin = new Thickness(0, 8, 0, 8) };
                 row.ColumnDefinitions.Add(new ColumnDefinition());
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -1228,12 +1272,12 @@ namespace ClawVoice
                 var s = new TextBlock { Text = sub, FontSize = 12, TextWrapping = TextWrapping.Wrap };
                 s.SetResourceReference(TextBlock.ForegroundProperty, "Sub");
                 texts.Children.Add(s);
-                var remove = new Button { Content = "Убрать", Style = (Style)FindResource("Flat"), Height = 30, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+                var remove = new Button { Content = Lang.S("Str_Remove"), Style = (Style)FindResource("Flat"), Height = 30, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
                 string f = folder;
                 remove.Click += async (_, _) =>
                 {
                     Set("app_folders", new JsonArray(AppFolders().Where(x => x != f).Select(x => (JsonNode)x!).ToArray()));
-                    AppFoldersStatus.Text = $"Убрано: {f}";
+                    AppFoldersStatus.Text = Lang.F("Str_RemovedFolder", f);
                     await FillAppFolders();
                 };
                 Grid.SetColumn(remove, 1);
@@ -1252,7 +1296,7 @@ namespace ClawVoice
         void ShowFolderApps(FrameworkElement anchor, string folder, List<string> names)
         {
             var list = new StackPanel();
-            var head = new TextBlock { Text = $"«Открой …» знает из этой папки: {names.Count}", FontWeight = FontWeights.SemiBold,
+            var head = new TextBlock { Text = Lang.F("Str_FolderAppsHead", names.Count), FontWeight = FontWeights.SemiBold,
                                        Margin = new Thickness(0, 0, 0, 6), TextWrapping = TextWrapping.Wrap };
             list.Children.Add(head);
             foreach (var n in names.Distinct().OrderBy(x => x, StringComparer.CurrentCultureIgnoreCase))
@@ -1269,22 +1313,26 @@ namespace ClawVoice
                 Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom, IsOpen = true };
         }
 
-        static string Plural(int n) => n % 10 == 1 && n % 100 != 11 ? "программа"
-            : n % 10 is >= 2 and <= 4 && (n % 100 < 12 || n % 100 > 14) ? "программы" : "программ";
+        static string Plural(int n)
+        {
+            if (!Lang.IsRu) return n == 1 ? "app" : "apps";
+            return n % 10 == 1 && n % 100 != 11 ? "программа"
+                : n % 10 is >= 2 and <= 4 && (n % 100 < 12 || n % 100 > 14) ? "программы" : "программ";
+        }
 
         async Task AddAppFolder()
         {
-            var dlg = new Microsoft.Win32.OpenFolderDialog { Title = "Папка с программами или играми" };
+            var dlg = new Microsoft.Win32.OpenFolderDialog { Title = Lang.S("Str_PickAppFolder") };
             if (dlg.ShowDialog(this) != true) return;
             var list = AppFolders();
             if (list.Any(x => string.Equals(x, dlg.FolderName, StringComparison.OrdinalIgnoreCase)))
             {
-                AppFoldersStatus.Text = "Эта папка уже в списке";
+                AppFoldersStatus.Text = Lang.S("Str_FolderExists");
                 return;
             }
             list.Add(dlg.FolderName);
             Set("app_folders", new JsonArray(list.Select(x => (JsonNode)x!).ToArray()));
-            AppFoldersStatus.Text = "Добавлено. Скажите «открой …» и название программы.";
+            AppFoldersStatus.Text = Lang.S("Str_FolderAdded");
             await FillAppFolders();
         }
 
@@ -1298,7 +1346,7 @@ namespace ClawVoice
                 var j = JsonNode.Parse(File.ReadAllText(Path.Combine(Stack.Dir, "download_progress.json")))!;
                 if ((string?)j["key"] != key) return null;
                 int mb = (int?)j["mb"] ?? 0, total = Math.Max(1, (int?)j["total"] ?? 1);
-                return $"{Math.Min(99, mb * 100 / total)}%, {mb} из {total} МБ";
+                return $"{Math.Min(99, mb * 100 / total)}%, {Lang.F("Str_MbOf", mb, total)}";
             }
             catch { return null; }
         }
@@ -1321,14 +1369,14 @@ namespace ClawVoice
                     if (f.EndsWith("secrets.bin") || f.EndsWith(".tmp")) continue;  // secrets are bound to this PC
                     zip.CreateEntryFromFile(f, Path.GetRelativePath(Stack.UserDir, f));
                 }
-                MoreStatus.Text = "Сохранено на рабочий стол: " + Path.GetFileName(dest) + ". Токены и ключи не входят, их вводят заново.";
+                MoreStatus.Text = Lang.F("Str_Exported", Path.GetFileName(dest));
             }
-            catch (Exception e) { MoreStatus.Text = "Не получилось: " + e.Message; }
+            catch (Exception e) { MoreStatus.Text = Lang.F("Str_Failed", e.Message); }
         }
 
         void Import()
         {
-            var dlg = new Microsoft.Win32.OpenFileDialog { Filter = "Настройки SaySo (*.zip)|*.zip" };
+            var dlg = new Microsoft.Win32.OpenFileDialog { Filter = Lang.S("Str_ImportFilter") };
             if (dlg.ShowDialog(this) != true) return;
             try
             {
@@ -1340,17 +1388,20 @@ namespace ClawVoice
                     Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                     e.ExtractToFile(path, true);
                 }
+                Lang.Apply(Resources);
+                RefreshLanguage();
+                AppRef.RefreshTrayTexts();
                 _voiceLoaded = false;
                 Reload();
                 AppRef.RestartDictationSoon();
-                MoreStatus.Text = "Настройки загружены";
+                MoreStatus.Text = Lang.S("Str_Imported");
             }
-            catch (Exception e) { MoreStatus.Text = "Не получилось: " + e.Message; }
+            catch (Exception e) { MoreStatus.Text = Lang.F("Str_Failed", e.Message); }
         }
 
         async Task Diagnostics()
         {
-            MoreStatus.Text = "Собираю…";
+            MoreStatus.Text = Lang.S("Str_Collecting");
             string dest = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), $"SaySo-report-{DateTime.Now:yyyy-MM-dd-HHmm}.zip");
             var hw = await Task.Run(() => Stack.Cli("hw"));
             try
@@ -1369,9 +1420,9 @@ namespace ClawVoice
                 using (var w = new StreamWriter(zip.CreateEntry("system.txt").Open()))
                     w.Write($"SaySo {typeof(App).Assembly.GetName().Version}\nWindows {Environment.OSVersion}\n" +
                             $"App {Stack.Dir}\nUser data {Stack.UserDir}\n");
-                MoreStatus.Text = "Отчёт на рабочем столе: " + Path.GetFileName(dest) + ". Токенов и ключей в нём нет.";
+                MoreStatus.Text = Lang.F("Str_ReportReady", Path.GetFileName(dest));
             }
-            catch (Exception e) { MoreStatus.Text = "Не получилось: " + e.Message; }
+            catch (Exception e) { MoreStatus.Text = Lang.F("Str_Failed", e.Message); }
         }
 
         /// <summary>Update check against a small JSON {"version": "x.y.z", "url": "..."} (settings "update_url").
@@ -1384,7 +1435,7 @@ namespace ClawVoice
         async Task CheckUpdate()
         {
             UpdateBtn.IsEnabled = false;
-            UpdateStatus.Text = "Проверяю…";
+            UpdateStatus.Text = Lang.S("Str_Checking");
             try
             {
                 using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
@@ -1400,12 +1451,12 @@ namespace ClawVoice
                 bool newer = best > new Version(mine.Major, mine.Minor, mine.Build);
                 _updatePage = newer ? page : "";
                 UpdateGetBtn.Visibility = newer ? Visibility.Visible : Visibility.Collapsed;
-                UpdateGetBtn.Content = $"Скачать SaySo {best}";
-                UpdateStatus.Text = newer ? $"Есть новая версия {best}. Скачайте установщик и запустите поверх: настройки и модели сохранятся."
-                    : best.Major + best.Minor + best.Build == 0 ? "Выпусков на GitHub не нашлось" : $"Установлена последняя версия ({mine.ToString(3)})";
+                UpdateGetBtn.Content = Lang.F("Str_DownloadVer", best);
+                UpdateStatus.Text = newer ? Lang.F("Str_NewerFound", best)
+                    : best.Major + best.Minor + best.Build == 0 ? Lang.S("Str_NoReleases") : Lang.F("Str_LatestVer", mine.ToString(3));
                 Toast(UpdateStatus.Text.Split('.')[0], true);
             }
-            catch (Exception e) { UpdateStatus.Text = "Не удалось проверить: " + e.Message + ". Возможно, нет интернета."; }
+            catch (Exception e) { UpdateStatus.Text = Lang.F("Str_CheckFailed", e.Message); }
             finally { UpdateBtn.IsEnabled = true; }
         }
     }

@@ -98,10 +98,11 @@
     <Setter Property="Cursor" Value="Hand"/><Setter Property="Focusable" Value="False"/>
     <Setter Property="Background" Value="{DynamicResource Ghost}"/><Setter Property="Foreground" Value="{DynamicResource Fg}"/>
     <Setter Property="Height" Value="36"/>
+    <Setter Property="Padding" Value="16,0"/>
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="Button">
-          <Border x:Name="B" CornerRadius="10" Background="{TemplateBinding Background}" Padding="16,0">
+          <Border x:Name="B" CornerRadius="10" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
             <TextBlock Text="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}" FontWeight="SemiBold"
                        HorizontalAlignment="Center" VerticalAlignment="Center"/>
           </Border>

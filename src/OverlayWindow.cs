@@ -164,7 +164,7 @@ namespace ClawVoice
                 }
                 if (on && !_shown)
                 {
-                    ShowMessage(new Msg { Kind = "listen", Title = m.Title, Text = "Слушаю…", Ms = m.Ms });
+                    ShowMessage(new Msg { Kind = "listen", Title = m.Title, Text = Lang.T("Слушаю…", "Listening…"), Ms = m.Ms });
                     return;  // the listen card pulses itself; no badge on a card that only says "Слушаю…"
                 }
                 // a "listen" card already shows a pulsing mic: a second one next to it looked like two mics

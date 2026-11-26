@@ -26,7 +26,7 @@ namespace ClawVoice
 
         public CommandsWindow()
         {
-            Title = "Что умеет SaySo";
+            Title = Lang.T("Что умеет SaySo", "SaySo Commands");
             Icon = System.Windows.Media.Imaging.BitmapFrame.Create(new Uri("pack://application:,,,/app.ico"));
             WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent;
             ResizeMode = ResizeMode.NoResize;
@@ -37,8 +37,10 @@ namespace ClawVoice
             Height = wa.Height * 0.9;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
 
-            var title = new TextBlock { Text = "Что умеет SaySo", FontSize = 22, FontWeight = FontWeights.SemiBold };
-            var sub = new TextBlock { Text = "Скажите фразу после кнопки команды или по имени. Точные слова не важны: «сделай потише» тоже сработает.",
+            var title = new TextBlock { Text = Title, FontSize = 22, FontWeight = FontWeights.SemiBold };
+            var sub = new TextBlock { Text = Lang.T(
+                "Скажите фразу после кнопки команды или по имени. Точные слова не важны: «сделай потише» тоже сработает.",
+                "Speak after pressing the command key or using the wake word. Exact wording is flexible."),
                                       TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0), FontSize = 13 };
             sub.SetResourceReference(TextBlock.ForegroundProperty, "Sub");
             var heading = new StackPanel { Margin = new Thickness(0, 0, 12, 0) };
@@ -49,7 +51,7 @@ namespace ClawVoice
                                        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             icon.SetResourceReference(TextBlock.ForegroundProperty, "Fg");
             var full = new Border { Width = 30, Height = 30, CornerRadius = new CornerRadius(15), Child = icon, Cursor = Cursors.Hand,
-                                    Margin = new Thickness(0, 0, 8, 0), ToolTip = "На весь экран" };
+                                    Margin = new Thickness(0, 0, 8, 0), ToolTip = Lang.T("На весь экран", "Full screen") };
             full.SetResourceReference(Border.BackgroundProperty, "Ghost");
             full.MouseLeftButtonUp += (_, e) => { ToggleFull(full, icon); e.Handled = true; };
             full.MouseLeftButtonDown += (_, e) => e.Handled = true;  // not a drag of the window
@@ -81,7 +83,7 @@ namespace ClawVoice
             WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
             bool max = WindowState == WindowState.Maximized;
             icon.Text = max ? "" : "";
-            b.ToolTip = max ? "Обычный размер" : "На весь экран";
+            b.ToolTip = max ? Lang.T("Обычный размер", "Restore window") : Lang.T("На весь экран", "Full screen");
         }
 
         /// <summary>Cards spread over as many columns as fit (~300 px each), shortest column first.</summary>
@@ -148,12 +150,12 @@ namespace ClawVoice
             string[]? lines = null;
             try { lines = File.ReadAllLines(Stack.CommandsFile); }
             catch { }
-            if (lines == null) { yield return ("Список появится после первого запуска диктовки", "", new List<string>()); yield break; }
+            if (lines == null) { yield return (Lang.T("Список появится после первого запуска диктовки", "The list will appear after dictation starts"), "", new List<string>()); yield break; }
             foreach (var raw in lines)
             {
                 string line = raw.Trim();
                 int colon = line.IndexOf(": ", StringComparison.Ordinal);
-                if (colon < 0 || line.Contains("SaySo: голосовой помощник")) continue;
+                if (colon < 0 || line.StartsWith("SaySo:", StringComparison.OrdinalIgnoreCase)) continue;
                 string head = line[..colon].Trim(), note = "";
                 var m = Regex.Match(head, @"^(.*?)\s*\((.+)\)$");
                 if (m.Success) { head = m.Groups[1].Value; note = char.ToUpper(m.Groups[2].Value[0]) + m.Groups[2].Value[1..]; }

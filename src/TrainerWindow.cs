@@ -32,7 +32,7 @@ namespace ClawVoice
 
         public TrainerWindow()
         {
-            Title = "Тренировка имени"; Width = 620; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize;
+            Title = Lang.T("Тренировка имени", "Wake Word Training"); Width = 620; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize;
             Responsive.Attach(this, 620);  // re-centered and width-capped on rotation
             WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent;
             WindowStartupLocation = WindowStartupLocation.CenterScreen; Topmost = true;
@@ -50,10 +50,10 @@ namespace ClawVoice
             _bar.SetResourceReference(Control.BackgroundProperty, "Ghost");
             _heard = new TextBlock { FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 0) };
             _heard.SetResourceReference(TextBlock.ForegroundProperty, "Sub");
-            _start = new Button { Content = "Начать", Style = (Style)Application.Current.FindResource("Flat"), Foreground = Brushes.White };
+            _start = new Button { Content = Lang.T("Начать", "Start"), Style = (Style)Application.Current.FindResource("Flat"), Foreground = Brushes.White };
             _start.SetResourceReference(BackgroundProperty, "Accent");
-            _save = new Button { Content = "Сохранить", Style = (Style)Application.Current.FindResource("Flat"), IsEnabled = false };
-            _close = new Button { Content = "Закрыть", Style = (Style)Application.Current.FindResource("Flat") };
+            _save = new Button { Content = Lang.T("Сохранить", "Save"), Style = (Style)Application.Current.FindResource("Flat"), IsEnabled = false };
+            _close = new Button { Content = Lang.T("Закрыть", "Close"), Style = (Style)Application.Current.FindResource("Flat") };
             _start.Click += async (_, _) => await Run();
             _save.Click += (_, _) => Save();
             _close.Click += (_, _) => { _running = false; Close(); };
@@ -69,14 +69,21 @@ namespace ClawVoice
             MouseLeftButtonDown += (_, _) => { try { DragMove(); } catch { } };
 
             string name = Name();
-            _title.Text = $"Тренировка имени «{name}»";
-            _prompt.Text = "Около минуты";
-            _hint.Text = $"Я буду показывать фразы. После сигнала читай их вслух обычным голосом, у каждой есть 3 секунды. " +
-                         $"Почти все фразы с именем: так я узнаю, как распознаётся «{name}». Если помощника часто зовёшь " +
-                         "когда играет музыка или идёт игра, включите их и в этот раз: варианты из разных прогонов складываются. Диктовка должна быть включена.";
+            _title.Text = Lang.T($"Тренировка имени «{name}»", $"Wake Word Training: '{name}'");
+            _prompt.Text = Lang.T("Около минуты", "Takes about a minute");
+            _hint.Text = Lang.T(
+                $"Я буду показывать фразы. После сигнала читай их вслух обычным голосом, у каждой есть 3 секунды. " +
+                $"Почти все фразы с именем: так я узнаю, как распознаётся «{name}». Если помощника часто зовёшь " +
+                "когда играет музыка или идёт игра, включите их и в этот раз: варианты из разных прогонов складываются. Диктовка должна быть включена.",
+                $"Read each prompt aloud after the beep in your normal voice (3 seconds per phrase). Most phrases include '{name}' so Whisper learns your pronunciation. Dictation must be running.");
         }
 
-        static string Name() => (string?)SettingsWindow.Read()["assistant_name"] ?? "Сэйсо";
+        static string Name()
+        {
+            var n = (string?)SettingsWindow.Read()["assistant_name"];
+            if (!string.IsNullOrEmpty(n)) return n;
+            return Lang.IsRu ? "Сэйсо" : "SaySo";
+        }
 
         // A name spelling equal to one of these would fire on ordinary talk or on Whisper's noise words
         static readonly HashSet<string> Common = new(StringComparer.Ordinal)
@@ -85,6 +92,8 @@ namespace ClawVoice
             "скажи", "слушай", "смотри", "стоп", "хорошо", "привет", "пока", "ладно", "так", "там", "тут", "это",
             "что", "как", "где", "все", "всё", "вот", "ну", "да", "нет", "мама", "мне", "меня", "может", "можно",
             "сегодня", "завтра", "потом", "тоже", "очень", "продолжение", "субтитры", "музыка", "спокойной", "господи",
+            "thank", "thanks", "please", "sorry", "okay", "hello", "hey", "stop", "what", "how", "now", "yes", "no",
+            "music", "subtitles", "you", "bye", "the", "this", "that", "and", "start", "open", "close", "time", "weather",
         };
 
         async Task Run()
@@ -94,23 +103,29 @@ namespace ClawVoice
             _start.IsEnabled = false; _save.IsEnabled = false;
             _pos.Clear(); _neg.Clear(); _bare.Clear();
             string n = Name();
-            var positives = new[] { n, $"{n}, сколько времени", n, $"Привет, {n}", n, $"{n}, громкость сорок", n,
-                                    $"{n}, открой блокнот", n, $"{n}, стоп", n, $"{n}, какая погода" };
-            // look-alikes read aloud: the name's first syllable doubled ("Сэй-сэй" for "Сэйсо") and a sentence that
-            // starts with the most common word Whisper confuses names with
-            var negatives = new[] { $"Ну что, {FirstSyllable(n)}-{FirstSyllable(n).ToLowerInvariant()}", "Сейчас пойдём гулять" };
+            string spLang = (string?)SettingsWindow.Read()["language"] ?? (Lang.IsRu ? "ru" : "en");
+            bool enPhrases = spLang == "en" || (spLang == "auto" && (!Lang.IsRu || Regex.IsMatch(n, @"^[A-Za-z0-9\s-]+$")));
+            var positives = enPhrases
+                ? new[] { n, $"{n}, what time is it", n, $"Hello, {n}", n, $"{n}, volume forty", n,
+                          $"{n}, open notepad", n, $"{n}, stop", n, $"{n}, what is the weather" }
+                : new[] { n, $"{n}, сколько времени", n, $"Привет, {n}", n, $"{n}, громкость сорок", n,
+                          $"{n}, открой блокнот", n, $"{n}, стоп", n, $"{n}, какая погода" };
+            var negatives = enPhrases
+                ? new[] { $"Well then, {FirstSyllable(n)}-{FirstSyllable(n).ToLowerInvariant()}", "Let us go for a walk now" }
+                : new[] { $"Ну что, {FirstSyllable(n)}-{FirstSyllable(n).ToLowerInvariant()}", "Сейчас пойдём гулять" };
             int total = positives.Length + negatives.Length, step = 0;
             foreach (var (phrase, positive) in positives.Select(p => (p, true)).Concat(negatives.Select(p => (p, false))))
             {
                 if (!_running) return;
                 step++;
-                _title.Text = positive ? $"Скажите имя ({step} из {total})" : $"Прочитайте фразу ({step} из {total})";
-                _prompt.Text = "«" + phrase + "»";
-                _hint.Text = "Приготовься…";
+                _title.Text = positive ? Lang.T($"Скажите имя ({step} из {total})", $"Say the wake word ({step} of {total})")
+                                       : Lang.T($"Прочитайте фразу ({step} из {total})", $"Read the phrase ({step} of {total})");
+                _prompt.Text = Lang.IsRu ? "«" + phrase + "»" : "'" + phrase + "'";
+                _hint.Text = Lang.T("Приготовься…", "Get ready...");
                 await Task.Delay(1200);
                 if (!_running) return;
                 Beep();
-                _hint.Text = "Говорите";
+                _hint.Text = Lang.T("Говорите", "Speak");
                 var rec = Record();
                 var t0 = DateTime.Now;
                 while (!rec.IsCompleted)
@@ -122,13 +137,14 @@ namespace ClawVoice
                 string heard = rec.Result;
                 if (heard.StartsWith("!"))
                 {
-                    _hint.Text = "Не получилось записать: " + heard[1..] + ". Проверьте, что диктовка включена.";
-                    _running = false; _start.IsEnabled = true; _start.Content = "Заново";
+                    _hint.Text = Lang.T("Не получилось записать: " + heard[1..] + ". Проверьте, что диктовка включена.",
+                                        "Recording failed: " + heard[1..] + ". Make sure dictation is enabled.");
+                    _running = false; _start.IsEnabled = true; _start.Content = Lang.T("Заново", "Retry");
                     return;
                 }
                 (positive ? _pos : _neg).Add(heard);
                 if (positive) _bare.Add(phrase == n);
-                _heard.Text = $"Услышала: «{heard}»";
+                _heard.Text = Lang.T($"Услышала: «{heard}»", $"Heard: '{heard}'");
             }
             _running = false;
             Summary();
@@ -155,7 +171,7 @@ namespace ClawVoice
                 byte[] req = Encoding.UTF8.GetBytes($"{{\"cmd\":\"record\",\"sec\":{RecordSec}}}");
                 await udp.SendAsync(req, req.Length, new IPEndPoint(IPAddress.Loopback, Port));
                 var recv = udp.ReceiveAsync();
-                if (await Task.WhenAny(recv, Task.Delay(RecordSec * 1000 + 15000)) != recv) return "!нет ответа от диктовки";
+                if (await Task.WhenAny(recv, Task.Delay(RecordSec * 1000 + 15000)) != recv) return "!" + Lang.T("нет ответа от диктовки", "no response from dictation");
                 var j = JsonNode.Parse(Encoding.UTF8.GetString(recv.Result.Buffer))!;
                 return j["error"] is { } err ? "!" + err : ((string?)j["text"] ?? "").Trim();
             }
@@ -187,7 +203,7 @@ namespace ClawVoice
         {
             string head = bare ? heard : Regex.Split(heard, @"[,.!?;:]")[0];
             var words = Norm(head).Split(' ', StringSplitOptions.RemoveEmptyEntries).ToList();
-            if (words.Count > 0 && Regex.IsMatch(words[0], "^(привет|эй|окей|ok|hey|hi)")) words.RemoveAt(0);
+            if (words.Count > 0 && Regex.IsMatch(words[0], "^(привет|эй|окей|hello|ok|hey|hi)")) words.RemoveAt(0);
             if (words.Count == 0) return null;
             int take = words.Count <= nameWords + 1 ? words.Count : nameWords;
             return string.Join(" ", words.Take(take));
@@ -211,14 +227,16 @@ namespace ClawVoice
             _variants = counts.Where(kv => !bad.Contains(kv.Key) && kv.Key.Length >= 3).OrderByDescending(kv => kv.Value)
                               .Select(kv => kv.Key).ToList();
             int recognized = _pos.Count(h => _variants.Any(v => Norm(h).StartsWith(v)) || Norm(h).StartsWith(Norm(n)));
-            _title.Text = "Готово";
-            _prompt.Text = _variants.Count > 0 ? "Узнаю имя так: " + string.Join(", ", _variants.Take(6)) : "Имя не распознано";
-            _hint.Text = $"Имя распознано в {recognized} из {_pos.Count} попыток." +
-                         (bad.Count > 0 ? $" Убрала варианты, похожие на обычную речь: {string.Join(", ", bad)}." : "") +
-                         (recognized < _pos.Count / 2 ? " Если узнаёт плохо, выберите имя, которое легче расслышать." : "") +
-                         " Нажмите «Сохранить».";
+            _title.Text = Lang.T("Готово", "Done");
+            _prompt.Text = _variants.Count > 0
+                ? Lang.T("Узнаю имя так: ", "Matched spellings: ") + string.Join(", ", _variants.Take(6))
+                : Lang.T("Имя не распознано", "Wake word not recognized");
+            _hint.Text = Lang.T($"Имя распознано в {recognized} из {_pos.Count} попыток.", $"Recognized in {recognized} of {_pos.Count} tries.") +
+                         (bad.Count > 0 ? Lang.T($" Убрала варианты, похожие на обычную речь: {string.Join(", ", bad)}.", $" Filtered common-word matches: {string.Join(", ", bad)}.") : "") +
+                         (recognized < _pos.Count / 2 ? Lang.T(" Если узнаёт плохо, выберите имя, которое легче расслышать.", " If recognition is weak, pick a more distinct wake name.") : "") +
+                         Lang.T(" Нажмите «Сохранить».", " Click Save.");
             _save.IsEnabled = _variants.Count > 0;
-            _start.IsEnabled = true; _start.Content = "Ещё раз";
+            _start.IsEnabled = true; _start.Content = Lang.T("Ещё раз", "Try again");
         }
 
         void Save()
@@ -231,7 +249,7 @@ namespace ClawVoice
             if (old.Count > 0 && old[0] == n) list.AddRange(old.Where(o => !list.Contains(o)));
             list.AddRange(old.Where(o => !list.Contains(o) && o == "гемма"));  // this PC's old name keeps working
             SettingsWindow.Set("wake_names", new JsonArray(list.Distinct().Select(x => (JsonNode)x!).ToArray()));
-            _hint.Text = "Сохранено. Новое распознавание имени работает сразу.";
+            _hint.Text = Lang.T("Сохранено. Новое распознавание имени работает сразу.", "Saved. New wake-word spellings apply immediately.");
             _save.IsEnabled = false;
         }
     }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Speech.Synthesis;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 
 namespace ClawVoice
@@ -22,6 +23,19 @@ namespace ClawVoice
             return list;
         }
 
+        public static bool IsEnglishVoice(string voice)
+        {
+            if (string.IsNullOrEmpty(voice)) return !Lang.IsRu;
+            try
+            {
+                using var s = new SpeechSynthesizer();
+                var v = s.GetInstalledVoices().FirstOrDefault(x => x.Enabled && x.VoiceInfo.Name == voice);
+                if (v != null) return v.VoiceInfo.Culture.TwoLetterISOLanguageName.Equals("en", StringComparison.OrdinalIgnoreCase);
+            }
+            catch { }
+            return false;
+        }
+
         static SpeechSynthesizer? _preview;
 
         /// <summary>voice "" = the system voice for the text's language.</summary>
@@ -33,7 +47,17 @@ namespace ClawVoice
                 {
                     _preview?.SpeakAsyncCancelAll();
                     _preview ??= new SpeechSynthesizer();
-                    if (voice.Length > 0) _preview.SelectVoice(voice);
+                    if (voice.Length > 0)
+                    {
+                        _preview.SelectVoice(voice);
+                    }
+                    else
+                    {
+                        string target = Regex.IsMatch(text, "[а-яА-ЯёЁ]") ? "ru" : "en";
+                        var match = _preview.GetInstalledVoices()
+                            .FirstOrDefault(v => v.Enabled && v.VoiceInfo.Culture.TwoLetterISOLanguageName.Equals(target, StringComparison.OrdinalIgnoreCase));
+                        if (match != null) _preview.SelectVoice(match.VoiceInfo.Name);
+                    }
                     _preview.Rate = Math.Clamp(rate, -10, 10);
                     _preview.Volume = Math.Clamp(volume, 0, 100);
                     _preview.SpeakAsync(text);

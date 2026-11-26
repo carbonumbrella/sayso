@@ -47,7 +47,12 @@ namespace ClawVoice
                 return;
             }
             int ri = Array.IndexOf(args, "--render");  // --render <tab> <png>: a settings page to PNG, no window
-            if (ri >= 0 && ri + 2 < args.Length) { RenderPage(args[ri + 1], args[ri + 2]); return; }
+            if (ri >= 0 && ri + 2 < args.Length)
+            {
+                string? forceLang = Array.IndexOf(args, "--ru") >= 0 ? "ru" : Array.IndexOf(args, "--en") >= 0 ? "en" : null;
+                RenderPage(args[ri + 1], args[ri + 2], forceLang);
+                return;
+            }
             int ai = Array.IndexOf(args, "--set-autostart");  // --set-autostart on|off: the installer, no window
             if (ai >= 0 && ai + 1 < args.Length) { Autostart.Apply(args[ai + 1] == "on"); return; }
             string? command = Command(args);  // --dictation on|off, --gemma on|off (Desktop bats)
@@ -62,7 +67,19 @@ namespace ClawVoice
             var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("pack://application:,,,/SaySo;component/Theme.xaml") });
             Theme.Apply(app.Resources);
-            SystemEvents.UserPreferenceChanged += (_, _) => app.Dispatcher.BeginInvoke(() => Theme.Apply(app.Resources));
+            Lang.Apply(app.Resources);
+            SystemEvents.UserPreferenceChanged += (_, e) => app.Dispatcher.BeginInvoke(() =>
+            {
+                Theme.Apply(app.Resources);
+                if (e.Category == UserPreferenceCategory.Locale || Lang.Preference == "auto")
+                {
+                    if (Lang.Apply(app.Resources))
+                    {
+                        app.RefreshTrayTexts();
+                        app._settings?.RefreshLanguage();
+                    }
+                }
+            });
             app.Startup += (_, _) =>
             {
                 app.Start(Array.IndexOf(args, "--settings") >= 0);
@@ -73,13 +90,14 @@ namespace ClawVoice
 
         /// <summary>Visual check without showing anything: lays out one settings tab (or the trainer) offscreen
         /// and saves it as a PNG.</summary>
-        static void RenderPage(string tab, string png)
+        static void RenderPage(string tab, string png, string? forceLang = null)
         {
             var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             // no app.Run() here: without this context the pages' awaits resume on the thread pool and throw
             SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
             app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("pack://application:,,,/SaySo;component/Theme.xaml") });
             Theme.Apply(app.Resources);
+            Lang.Apply(app.Resources, forceLang);
             if (tab == "skill-cards") { RenderCards(png); return; }  // png is a folder here: card-01.png, ...
             Window w;
             bool narrow = tab.EndsWith(":narrow");  // "main:narrow": the portrait Claw layout, 690 DIP wide
@@ -194,13 +212,15 @@ namespace ClawVoice
             {
                 if (!Stack.PythonHealthy())  // starting it would only pop the launcher's error box again and again
                 {
-                    _status = "Установка повреждена: запустите установщик SaySo ещё раз";
+                    _status = Lang.T("Установка повреждена: запустите установщик SaySo ещё раз",
+                                     "Installation is damaged: please run the SaySo installer again");
                     if (!_brokenShown)
                     {
                         _brokenShown = true;
                         Log.Write("the app's Python is broken: nothing started");
                         Dispatcher.Invoke(() => _tray.ShowBalloonTip(15000, "SaySo",
-                            "Установка повреждена. Запустите установщик SaySo ещё раз, он всё починит.", Forms.ToolTipIcon.Error));
+                            Lang.T("Установка повреждена. Запустите установщик SaySo ещё раз, он всё починит.",
+                                   "Installation is damaged. Run the SaySo installer again to repair it."), Forms.ToolTipIcon.Error));
                     }
                     return;
                 }
@@ -222,9 +242,13 @@ namespace ClawVoice
                 }
                 bool ready = server && Stack.GemmaReady();
                 DictationRunning = dictate; GemmaLoaded = ready;
-                _status = $"Диктовка: {(dictate ? "работает" : _dictationWanted ? "запускается" : "выключена")} · " +
-                          $"слушание: {(Stack.Listening ? "вкл" : "выкл")} · " +
-                          $"Gemma: {(ready ? "загружена" : Stack.GemmaWanted ? "загружается" : "выгружена")}";
+                _status = Lang.T(
+                    $"Диктовка: {(dictate ? "работает" : _dictationWanted ? "запускается" : "выключена")} · " +
+                    $"слушание: {(Stack.Listening ? "вкл" : "выкл")} · " +
+                    $"Gemma: {(ready ? "загружена" : Stack.GemmaWanted ? "загружается" : "выгружена")}",
+                    $"Dictation: {(dictate ? "running" : _dictationWanted ? "starting" : "off")} · " +
+                    $"wake listening: {(Stack.Listening ? "on" : "off")} · " +
+                    $"Gemma: {(ready ? "loaded" : Stack.GemmaWanted ? "loading" : "unloaded")}");
             }
             catch (Exception e) { Log.Write("supervise: " + e.Message); }
         }
@@ -304,50 +328,75 @@ namespace ClawVoice
             if (on) { _serverStartedAt = DateTime.Now; Stack.Start(Server); }
             else Stack.Stop(Server);
             Dispatcher.BeginInvoke(() => _overlay.ShowMessage(new Msg { Kind = "info", Title = "Gemma",
-                Text = on ? "Загружаю, это секунд десять" : "Выгружена, память свободна. Простые команды работают" }));
+                Text = on ? Lang.T("Загружаю, это секунд десять", "Loading, takes about ten seconds")
+                          : Lang.T("Выгружена, память свободна. Простые команды работают", "Unloaded, memory freed. Built-in commands work") }));
             Supervise();
         }
 
         // ---------------- tray menu
 
+        Forms.ToolStripMenuItem? _tStatus, _tDict, _tListen, _tGemma, _tSettings, _tAmbi, _tCmds, _tLog, _tRestart, _tExit;
+
+        public void RefreshTrayTexts()
+        {
+            if (_tDict != null) _tDict.Text = Lang.T("Диктовка и голосовые команды", "Dictation & voice commands");
+            if (_tRestart != null) _tRestart.Text = Lang.T("Перезапустить диктовку", "Restart dictation");
+            if (_tListen != null) _tListen.Text = Lang.T("Откликаться на имя", "Wake word listening");
+            if (_tGemma != null) _tGemma.Text = Lang.T("Gemma загружена", "Gemma loaded");
+            if (_tSettings != null) _tSettings.Text = Lang.T("Настройки…", "Settings...");
+            if (_tAmbi != null) _tAmbi.Text = Lang.T("Подсветка…", "Ambilight...");
+            if (_tCmds != null) _tCmds.Text = Lang.T("Список команд", "Commands list");
+            if (_tLog != null) _tLog.Text = Lang.T("Журнал диктовки", "Dictation log");
+            if (_tExit != null) _tExit.Text = Lang.T("Выход (выгрузить помощника)", "Exit (unload assistant)");
+        }
+
         Forms.ContextMenuStrip BuildMenu()
         {
             var m = new Forms.ContextMenuStrip { Renderer = new MenuRenderer(), ShowImageMargin = false, ShowCheckMargin = true,
                 Font = new Font("Segoe UI", 10f) };
-            var status = new Forms.ToolStripMenuItem { Enabled = false };
-            var dictation = new Forms.ToolStripMenuItem("Диктовка и голосовые команды");
-            dictation.Click += (_, _) => Task.Run(() => SetDictation(!_dictationWanted));
-            var restart = new Forms.ToolStripMenuItem("Перезапустить диктовку");
-            restart.Click += (_, _) => Task.Run(() =>
+            _tStatus = new Forms.ToolStripMenuItem { Enabled = false };
+            _tDict = new Forms.ToolStripMenuItem();
+            _tDict.Click += (_, _) => Task.Run(() => SetDictation(!_dictationWanted));
+            _tRestart = new Forms.ToolStripMenuItem();
+            _tRestart.Click += (_, _) => Task.Run(() =>
             {
                 _dictationWanted = true; _dictateRestarts = 0;
                 Stack.Stop(Dictate); Thread.Sleep(800); Stack.Start(Dictate); Supervise();
             });
-            var listen = new Forms.ToolStripMenuItem("Откликаться на имя");
-            listen.Click += (_, _) => { Stack.Listening = !Stack.Listening; Task.Run(Supervise); };
-            var gemma = new Forms.ToolStripMenuItem("Gemma загружена");
-            gemma.Click += (_, _) => Task.Run(() => SetGemma(!Stack.GemmaWanted));
-            m.Items.Add(status);
+            _tListen = new Forms.ToolStripMenuItem();
+            _tListen.Click += (_, _) => { Stack.Listening = !Stack.Listening; Task.Run(Supervise); };
+            _tGemma = new Forms.ToolStripMenuItem();
+            _tGemma.Click += (_, _) => Task.Run(() => SetGemma(!Stack.GemmaWanted));
+            m.Items.Add(_tStatus);
             m.Items.Add(new Forms.ToolStripSeparator());
-            m.Items.Add(dictation);
-            m.Items.Add(listen);
-            m.Items.Add(gemma);
+            m.Items.Add(_tDict);
+            m.Items.Add(_tListen);
+            m.Items.Add(_tGemma);
             m.Items.Add(new Forms.ToolStripSeparator());
-            m.Items.Add("Настройки…", null, (_, _) => ShowSettings());
-            if (AmbilightInstalled) m.Items.Add("Подсветка…", null, (_, _) => OpenAmbilight());
-            m.Items.Add("Список команд", null, (_, _) => ShowCommands());
-            var log = new Forms.ToolStripMenuItem("Журнал диктовки", null, (_, _) => Stack.Open(Stack.DictateLog));
-            m.Items.Add(log);
-            m.Items.Add(restart);
+            _tSettings = new Forms.ToolStripMenuItem("", null, (_, _) => ShowSettings());
+            m.Items.Add(_tSettings);
+            if (AmbilightInstalled)
+            {
+                _tAmbi = new Forms.ToolStripMenuItem("", null, (_, _) => OpenAmbilight());
+                m.Items.Add(_tAmbi);
+            }
+            _tCmds = new Forms.ToolStripMenuItem("", null, (_, _) => ShowCommands());
+            m.Items.Add(_tCmds);
+            _tLog = new Forms.ToolStripMenuItem("", null, (_, _) => Stack.Open(Stack.DictateLog));
+            m.Items.Add(_tLog);
+            m.Items.Add(_tRestart);
             m.Items.Add(new Forms.ToolStripSeparator());
-            m.Items.Add("Выход (выгрузить помощника)", null, (_, _) => Exit(stopStack: true));
+            _tExit = new Forms.ToolStripMenuItem("", null, (_, _) => Exit(stopStack: true));
+            m.Items.Add(_tExit);
+            RefreshTrayTexts();
             m.Opening += (_, _) =>
             {
-                status.Text = string.IsNullOrEmpty(_status) ? "Проверяю…" : _status.Replace(" · ", "\n");
-                dictation.Checked = _dictationWanted;
-                listen.Checked = Stack.Listening;
-                gemma.Checked = Stack.GemmaWanted;
-                log.Enabled = SettingsWindow.DictationLogOn;  // Settings -> Основное -> "Журнал диктовки" off: nothing to open
+                RefreshTrayTexts();
+                _tStatus.Text = string.IsNullOrEmpty(_status) ? Lang.T("Проверяю…", "Checking...") : _status.Replace(" · ", "\n");
+                _tDict.Checked = _dictationWanted;
+                _tListen.Checked = Stack.Listening;
+                _tGemma.Checked = Stack.GemmaWanted;
+                _tLog.Enabled = SettingsWindow.DictationLogOn;
             };
             return m;
         }

@@ -13,8 +13,8 @@ namespace ClawVoice
         public string Title { get; set; } = "";
         public string Message { get; set; } = "";
         public string Detail { get; set; } = "";
-        public string Ok { get; set; } = "Выполнить";
-        public string Cancel { get; set; } = "Отмена";
+        public string Ok { get; set; } = "";
+        public string Cancel { get; set; } = "";
         public bool Danger { get; set; } = true;
         public int Timeout { get; set; } = 20;
     }
@@ -41,8 +41,8 @@ namespace ClawVoice
             IconBg.Background = accent;
             Bar.Background = accent;
             YesBtn.Background = accent;
-            YesBtn.Content = string.IsNullOrEmpty(r.Ok) ? "Выполнить" : r.Ok;
-            NoBtn.Content = string.IsNullOrEmpty(r.Cancel) ? "Отмена" : r.Cancel;
+            YesBtn.Content = string.IsNullOrEmpty(r.Ok) ? Lang.T("Выполнить", "Confirm") : r.Ok;
+            NoBtn.Content = string.IsNullOrEmpty(r.Cancel) ? Lang.T("Отмена", "Cancel") : r.Cancel;
             YesBtn.Click += (_, _) => Close(true);
             NoBtn.Click += (_, _) => Close(false);
             MouseLeftButtonDown += (_, _) => { try { DragMove(); } catch { } };
@@ -56,7 +56,9 @@ namespace ClawVoice
                 double left = _timeout - (DateTime.Now - _start).TotalSeconds;
                 if (left <= 0) { Close(false); return; }
                 Bar.Width = Math.Max(0, 462 * left / _timeout);
-                Hint.Text = $"Enter или A: выполнить   Esc или B: отмена   Автоотмена через {Math.Ceiling(left):0} с";
+                Hint.Text = Lang.T(
+                    $"Enter или A: выполнить   Esc или B: отмена   Автоотмена через {Math.Ceiling(left):0} с",
+                    $"Enter or A: confirm   Esc or B: cancel   Auto-cancel in {Math.Ceiling(left):0} s");
             };
             ContentRendered += (_, _) =>
             {

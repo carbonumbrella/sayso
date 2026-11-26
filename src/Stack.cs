@@ -44,7 +44,7 @@ namespace ClawVoice
         /// <summary>Runs sayso_cli.py and returns its JSON answer ({"error": ...} on failure).</summary>
         public static System.Text.Json.Nodes.JsonObject Cli(string args, string? stdin = null, int timeoutMs = 60000)
         {
-            if (!PythonHealthy()) return new System.Text.Json.Nodes.JsonObject { ["error"] = "установка повреждена, запустите установщик ещё раз" };
+            if (!PythonHealthy()) return new System.Text.Json.Nodes.JsonObject { ["error"] = Lang.T("установка повреждена, запустите установщик ещё раз", "installation is damaged, please run the installer again") };
             try
             {
                 var psi = new ProcessStartInfo(Python, $"\"{Path.Combine(Dir, "sayso_cli.py")}\" {args}")

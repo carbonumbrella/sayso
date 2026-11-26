@@ -37,10 +37,81 @@ CloseApplications=no
 Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 Name: "en"; MessagesFile: "compiler:Default.isl"
 
+[CustomMessages]
+ru.TaskAutostart=Запускать SaySo вместе с Windows
+ru.TaskHotkeys=Кнопки работают и поверх окон администратора (один запрос UAC)
+ru.TaskDesktop=Ярлык на рабочем столе
+ru.RunLaunch=Запустить SaySo
+ru.DirNote=Сюда же установщик скачает Python и модель распознавания: от 1.5 до 3 ГБ, с языковой моделью Gemma ещё 3.3 ГБ. Папка должна быть доступна без прав администратора: Program Files не подойдёт. Настройки хранятся отдельно, в %APPDATA%\SaySo. Нажмите «Далее», чтобы продолжить, или «Обзор», чтобы выбрать другую папку.
+ru.DlTitle=Загрузка .NET 10
+ru.DlDesc=Для работы нужна среда .NET 10 Desktop Runtime от Microsoft.
+ru.SetupTitle=Тип установки
+ru.SetupSub=Что установить?
+ru.SetupDesc=Распознавание речи работает на этом компьютере в обоих вариантах. Помощника можно включить и позже, в настройках. Во время установки скачиваются Python и модель распознавания (от 250 МБ до 1.6 ГБ): возможно, для скачивания потребуется VPN.
+ru.SetupFull=Полная: диктовка и голосовой помощник (команды, имя, ответы голосом, Телеграм, плагины)
+ru.SetupMin=Минимальная: только диктовка, с выбором модели распознавания
+ru.ModelTitle=Модель распознавания
+ru.ModelSub=Какую модель Whisper скачать?
+ru.ModelDesc=Обе модели работают на NPU, видеокарте и процессоре, SaySo сам выберет, где запускать: сначала NPU, потом видеокарта, потом процессор. Модель меняется и докачивается потом в настройках, вкладка «Распознавание».
+ru.ModelAuto=Авто: точная, если есть видеокарта без NPU; иначе быстрая
+ru.ModelSmall=Быстрая (Whisper small, 244 МБ, ~0.8 ГБ памяти): быстро везде, когда играет музыка, ошибается чаще
+ru.ModelTurbo=Точная (Whisper turbo, 0.8 ГБ, для NPU своя сборка 1.6 ГБ; 1.3-2 ГБ памяти): почти без ошибок в тишине и точнее, когда играет негромкая музыка; при громкой ошибаются обе. На NPU в первый раз готовится около 6 минут, пока работает быстрая; на процессоре в 4 раза медленнее быстрой
+ru.ErrAdminDir=В эту папку нельзя установить без прав администратора. Выберите папку в своём профиле или на другом диске, например D:\SaySo.
+ru.ErrDlNet=Не удалось скачать .NET 10:
+ru.ErrManualNet=Установите .NET 10 Desktop Runtime вручную с dotnet.microsoft.com.
+ru.ErrInstallNet=.NET 10 не установился (код
+ru.BootTitle=Python и модель распознавания
+ru.BootSub=Это займёт несколько минут, окно не зависло.
+ru.BootModel1=Скачиваю модель распознавания:
+ru.BootModel2=из
+ru.BootModel3=МБ
+ru.BootUv=Скачиваю установщик Python…
+ru.BootPkgs=Устанавливаю пакеты Python, около 300 МБ…
+ru.BootHf=Подключаюсь к huggingface.co за моделью…
+ru.BootPy=Устанавливаю Python…
+ru.StatusBoot=Устанавливаю Python и модель распознавания речи. Это займёт несколько минут…
+ru.ErrBoot=Не получилось установить Python или скачать модель распознавания. Подробности: %s. Модель скачивается с huggingface.co, возможно, для скачивания потребуется VPN. Потом запустите установку ещё раз, готовые шаги пропустятся.
+ru.StatusKeys=Регистрирую кнопки…
+
+en.TaskAutostart=Start SaySo with Windows
+en.TaskHotkeys=Allow hotkeys over elevated (admin) windows (single UAC prompt)
+en.TaskDesktop=Create desktop shortcut
+en.RunLaunch=Launch SaySo
+en.DirNote=Python and the speech model (1.5 to 3 GB, plus 3.3 GB if you add Gemma) will be downloaded here. Pick a folder writable without admin rights (not Program Files). Your settings stay separately in %APPDATA%\SaySo. Click Next to continue or Browse to choose another folder.
+en.DlTitle=Downloading .NET 10
+en.DlDesc=.NET 10 Desktop Runtime from Microsoft is required.
+en.SetupTitle=Setup Type
+en.SetupSub=What would you like to install?
+en.SetupDesc=Offline speech recognition works in both modes, and the assistant can be enabled later in Settings. Setup downloads Python and a speech model (250 MB to 1.6 GB).
+en.SetupFull=Full: dictation and voice assistant (commands, wake word, spoken replies, Telegram, plugins)
+en.SetupMin=Minimal: dictation only, with Whisper model selection
+en.ModelTitle=Speech Recognition Model
+en.ModelSub=Which Whisper model should be downloaded?
+en.ModelDesc=Both models support NPU, GPU, and CPU (SaySo automatically selects NPU > GPU > CPU). You can switch or download models later on the Recognition tab.
+en.ModelAuto=Auto: Accurate if GPU without NPU; otherwise Fast
+en.ModelSmall=Fast (Whisper small, 244 MB, ~0.8 GB RAM): fast everywhere, less accurate over music
+en.ModelTurbo=Accurate (Whisper turbo, 0.8 GB or 1.6 GB NPU build; 1.3-2 GB RAM): highest accuracy, compiles once (~6 min) on NPU while Fast runs first
+en.ErrAdminDir=Cannot install into a protected folder without admin privileges. Pick a folder in your user profile or another drive, e.g. D:\SaySo.
+en.ErrDlNet=Failed to download .NET 10:
+en.ErrManualNet=Install .NET 10 Desktop Runtime manually from dotnet.microsoft.com.
+en.ErrInstallNet=.NET 10 installation failed (code
+en.BootTitle=Python and Speech Model
+en.BootSub=This takes a few minutes, Setup is still responding.
+en.BootModel1=Downloading speech model:
+en.BootModel2=of
+en.BootModel3=MB
+en.BootUv=Downloading Python installer...
+en.BootPkgs=Installing Python packages (~300 MB)...
+en.BootHf=Connecting to huggingface.co for model...
+en.BootPy=Setting up Python environment...
+en.StatusBoot=Installing Python and speech recognition model. This may take a few minutes...
+en.ErrBoot=Could not install Python or download the speech model. See %s for details. Models download from huggingface.co. Re-run Setup to resume completed steps.
+en.StatusKeys=Registering hotkeys...
+
 [Tasks]
-Name: "autostart"; Description: "Запускать SaySo вместе с Windows"
-Name: "hotkeys"; Description: "Кнопки работают и поверх окон администратора (один запрос UAC)"
-Name: "desktopicon"; Description: "Ярлык на рабочем столе"
+Name: "autostart"; Description: "{cm:TaskAutostart}"
+Name: "hotkeys"; Description: "{cm:TaskHotkeys}"
+Name: "desktopicon"; Description: "{cm:TaskDesktop}"
 
 [Files]
 Source: "{#Stage}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -57,7 +128,7 @@ Name: "{userdesktop}\SaySo"; Filename: "{app}\app\SaySo.exe"; Parameters: "--set
 [Run]
 Filename: "{app}\app\SaySo.exe"; Parameters: "--set-autostart on"; Tasks: autostart; Flags: runhidden waituntilterminated
 Filename: "{app}\app\SaySo.exe"; Parameters: "--set-autostart off"; Tasks: not autostart; Flags: runhidden waituntilterminated
-Filename: "{app}\app\SaySo.exe"; Description: "Запустить SaySo"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\app\SaySo.exe"; Description: "{cm:RunLaunch}"; Flags: nowait postinstall skipifsilent
 Filename: "{app}\app\SaySo.exe"; Flags: nowait; Check: RestartAfterSilent
 
 [UninstallRun]
@@ -127,27 +198,21 @@ procedure InitializeWizard;
 var
   Prev: String;
 begin
-  WizardForm.SelectDirBrowseLabel.Caption := 'Сюда же установщик скачает Python и модель распознавания: от 1.5 до 3 ГБ, ' +
-    'с языковой моделью Gemma ещё 3.3 ГБ. Папка должна быть доступна без прав администратора: Program Files не подойдёт. ' +
-    'Настройки хранятся отдельно, в %APPDATA%\SaySo. Нажмите «Далее», чтобы продолжить, или «Обзор», чтобы выбрать другую папку.';
-  DownloadPage := CreateDownloadPage('Загрузка .NET 10', 'Для работы нужна среда .NET 10 Desktop Runtime от Microsoft.', nil);
-  SetupPage := CreateInputOptionPage(wpSelectTasks, 'Тип установки', 'Что установить?',
-    'Распознавание речи работает на этом компьютере в обоих вариантах. Помощника можно включить и позже, в настройках. ' +
-    'Во время установки скачиваются Python и модель распознавания (от 250 МБ до 1.6 ГБ): возможно, для скачивания потребуется VPN.',
-    True, False);
-  SetupPage.Add('Полная: диктовка и голосовой помощник (команды, имя, ответы голосом, Телеграм, плагины)');
-  SetupPage.Add('Минимальная: только диктовка, с выбором модели распознавания');
+  WizardForm.SelectDirBrowseLabel.Caption := CustomMessage('DirNote');
+  DownloadPage := CreateDownloadPage(CustomMessage('DlTitle'), CustomMessage('DlDesc'), nil);
+  SetupPage := CreateInputOptionPage(wpSelectTasks, CustomMessage('SetupTitle'), CustomMessage('SetupSub'),
+    CustomMessage('SetupDesc'), True, False);
+  SetupPage.Add(CustomMessage('SetupFull'));
+  SetupPage.Add(CustomMessage('SetupMin'));
   // a silent install picks them on the command line: /TYPE=full|minimal /MODEL=auto|small|turbo
   Prev := ExpandConstant('{param:TYPE|}');
   if Prev = '' then Prev := GetPreviousData('SetupType', 'full');
   SetupPage.Values[Ord(Prev = 'minimal')] := True;
-  ModelPage := CreateInputOptionPage(SetupPage.ID, 'Модель распознавания', 'Какую модель Whisper скачать?',
-    'Обе модели работают на NPU, видеокарте и процессоре, SaySo сам выберет, где запускать: сначала NPU, ' +
-    'потом видеокарта, потом процессор. Модель меняется и докачивается потом в настройках, вкладка «Распознавание».', True, False);
-  ModelPage.Add('Авто: точная, если есть видеокарта без NPU; иначе быстрая');
-  ModelPage.Add('Быстрая (Whisper small, 244 МБ, ~0.8 ГБ памяти): быстро везде, когда играет музыка, ошибается чаще');
-  ModelPage.Add('Точная (Whisper turbo, 0.8 ГБ, для NPU своя сборка 1.6 ГБ; 1.3-2 ГБ памяти): почти без ошибок в тишине и точнее, когда играет негромкая музыка; при громкой ошибаются обе. ' +
-    'На NPU в первый раз готовится около 6 минут, пока работает быстрая; на процессоре в 4 раза медленнее быстрой');
+  ModelPage := CreateInputOptionPage(SetupPage.ID, CustomMessage('ModelTitle'), CustomMessage('ModelSub'),
+    CustomMessage('ModelDesc'), True, False);
+  ModelPage.Add(CustomMessage('ModelAuto'));
+  ModelPage.Add(CustomMessage('ModelSmall'));
+  ModelPage.Add(CustomMessage('ModelTurbo'));
   Prev := ExpandConstant('{param:MODEL|}');
   if Prev = '' then Prev := GetPreviousData('SttModel', 'auto');
   if Prev = 'small' then ModelPage.Values[1] := True
@@ -169,8 +234,7 @@ begin
        (Pos(Lowercase(AddBackslash(ExpandConstant('{commonpf32}'))), Dir) = 1) or
        (Pos(Lowercase(AddBackslash(ExpandConstant('{win}'))), Dir) = 1) then
     begin
-      MsgBox('В эту папку нельзя установить без прав администратора. Выберите папку в своём профиле или на другом диске, ' +
-             'например D:\SaySo.', mbError, MB_OK);
+      MsgBox(CustomMessage('ErrAdminDir'), mbError, MB_OK);
       Result := False;
       Exit;
     end;
@@ -184,8 +248,8 @@ begin
       try
         DownloadPage.Download;
       except
-        SuppressibleMsgBox('Не удалось скачать .NET 10: ' + AddPeriod(GetExceptionMessage) + #13#10 +
-          'Установите .NET 10 Desktop Runtime вручную с dotnet.microsoft.com.', mbError, MB_OK, IDOK);
+        SuppressibleMsgBox(CustomMessage('ErrDlNet') + ' ' + AddPeriod(GetExceptionMessage) + #13#10 +
+          CustomMessage('ErrManualNet'), mbError, MB_OK, IDOK);
         Result := False;
         Exit;
       end;
@@ -196,7 +260,7 @@ begin
     if not ShellExec('', ExpandConstant('{tmp}\windowsdesktop-runtime-win-x64.exe'), '/install /quiet /norestart', '',
                      SW_SHOW, ewWaitUntilTerminated, Code) or not RuntimeInstalled then
     begin
-      SuppressibleMsgBox('.NET 10 не установился (код ' + IntToStr(Code) + ').', mbError, MB_OK, IDOK);
+      SuppressibleMsgBox(CustomMessage('ErrInstallNet') + ' ' + IntToStr(Code) + ').', mbError, MB_OK, IDOK);
       Result := False;
     end;
   end;
@@ -259,7 +323,7 @@ begin
   if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -ExecutionPolicy Bypass -File "' +
               App + '\launch_bootstrap.ps1" -AppDir "' + App + '"' + Args, '', SW_HIDE, ewNoWait, Code) then Exit;
   // a progress page: its SetProgress keeps the window responsive while this loop waits
-  Page := CreateOutputProgressPage('Python и модель распознавания', 'Это займёт несколько минут, окно не зависло.');
+  Page := CreateOutputProgressPage(CustomMessage('BootTitle'), CustomMessage('BootSub'));
   Page.Show;
   try
     while not FileExists(App + '\bootstrap_exit.txt') do
@@ -277,16 +341,16 @@ begin
       if (Mb >= 0) and (Total > 0) then
       begin
         Page.ProgressBar.Style := npbstNormal;
-        Page.SetText('Скачиваю модель распознавания: ' + IntToStr(Mb) + ' из ' + IntToStr(Total) + ' МБ', '');
+        Page.SetText(CustomMessage('BootModel1') + ' ' + IntToStr(Mb) + ' ' + CustomMessage('BootModel2') + ' ' + IntToStr(Total) + ' ' + CustomMessage('BootModel3'), '');
         Page.SetProgress(Mb, Total);
       end
       else
       begin
         Page.ProgressBar.Style := npbstMarquee;
-        if Pos('downloading uv', Step) > 0 then Page.SetText('Скачиваю установщик Python…', '')
-        else if Pos('installing packages', Step) > 0 then Page.SetText('Устанавливаю пакеты Python, около 300 МБ…', '')
-        else if Pos('downloading the speech model', Step) > 0 then Page.SetText('Подключаюсь к huggingface.co за моделью…', '')
-        else Page.SetText('Устанавливаю Python…', '');
+        if Pos('downloading uv', Step) > 0 then Page.SetText(CustomMessage('BootUv'), '')
+        else if Pos('installing packages', Step) > 0 then Page.SetText(CustomMessage('BootPkgs'), '')
+        else if Pos('downloading the speech model', Step) > 0 then Page.SetText(CustomMessage('BootHf'), '')
+        else Page.SetText(CustomMessage('BootPy'), '');
         Page.SetProgress(0, 0);
       end;
       Sleep(250);
@@ -307,18 +371,16 @@ var
 begin
   if CurStep <> ssPostInstall then Exit;
   PS := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
-  WizardForm.StatusLabel.Caption := 'Устанавливаю Python и модель распознавания речи. Это займёт несколько минут…';
+  WizardForm.StatusLabel.Caption := CustomMessage('StatusBoot');
   Setup := ' -Model ' + ModelKey;
   if SetupPage.Values[1] then Setup := Setup + ' -Minimal';
   if RunBootstrap(Setup) <> 0 then
-    SuppressibleMsgBox('Не получилось установить Python или скачать модель распознавания. Подробности: ' +
-           ExpandConstant('{app}\bootstrap.log') + '. Модель скачивается с huggingface.co, возможно, для скачивания ' +
-           'потребуется VPN. Потом запустите установку ещё раз, готовые шаги пропустятся.',
+    SuppressibleMsgBox(FmtMessage(CustomMessage('ErrBoot'), [ExpandConstant('{app}\bootstrap.log')]),
            mbError, MB_OK, IDOK);  // suppressible: a silent install (/SUPPRESSMSGBOXES) must not pop up a box
   // a silent update over a running SaySo keeps the elevated task from the first install: no UAC box each update
   if WizardIsTaskSelected('hotkeys') and not (WizardSilent and WasRunning) then
   begin
-    WizardForm.StatusLabel.Caption := 'Регистрирую кнопки…';
+    WizardForm.StatusLabel.Caption := CustomMessage('StatusKeys');
     ShellExec('runas', PS, '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\install_hotkey_task.ps1') +
               '" -AppDir "' + ExpandConstant('{app}') + '" -User "' + GetUserNameString + '"', '', SW_HIDE,
               ewWaitUntilTerminated, Code);

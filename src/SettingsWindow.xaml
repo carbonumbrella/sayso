@@ -14,20 +14,20 @@
           <TextBlock Text="SaySo" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center"/>
           <TextBlock x:Name="StatusText" Foreground="{DynamicResource Sub}" FontSize="12" Margin="12,3,0,0" VerticalAlignment="Center"/>
         </StackPanel>
-        <Button x:Name="CloseBtn" Grid.Column="1" Style="{StaticResource Close}" ToolTip="Закрыть"/>
+        <Button x:Name="CloseBtn" Grid.Column="1" Style="{StaticResource Close}" ToolTip="{DynamicResource Str_CloseTip}"/>
       </Grid>
 
       <!-- tabs: the Claw screen at 175% has little height, so one page at a time -->
       <Border Style="{StaticResource SegBox}" Margin="0,12,0,4">
         <UniformGrid x:Name="TabsGrid" Rows="1">
-          <RadioButton x:Name="TabMain" Content="Основное" GroupName="tab" Style="{StaticResource Seg}" Padding="2,0" IsChecked="True"/>
-          <RadioButton x:Name="TabSys" Content="Распознавание" GroupName="tab" Style="{StaticResource Seg}" Padding="2,0"/>
-          <RadioButton x:Name="TabVoice" Content="Звук и голос" GroupName="tab" Style="{StaticResource Seg}" Padding="2,0"/>
-          <RadioButton x:Name="TabModel" Content="Помощник" GroupName="tab" Style="{StaticResource Seg}" Padding="2,0"/>
-          <RadioButton x:Name="TabTg" Content="Телеграм" GroupName="tab" Style="{StaticResource Seg}" Padding="2,0"/>
-          <RadioButton x:Name="TabCmd" Content="Команды" GroupName="tab" Style="{StaticResource Seg}" Padding="2,0"/>
-          <RadioButton x:Name="TabPlug" Content="Плагины" GroupName="tab" Style="{StaticResource Seg}" Padding="2,0"/>
-          <RadioButton x:Name="TabMore" Content="Ещё" GroupName="tab" Style="{StaticResource Seg}" Padding="2,0"/>
+          <RadioButton x:Name="TabMain" Content="{DynamicResource Str_TabMain}" GroupName="tab" Style="{StaticResource Seg}" Padding="2,0" IsChecked="True"/>
+          <RadioButton x:Name="TabSys" Content="{DynamicResource Str_TabSys}" GroupName="tab" Style="{StaticResource Seg}" Padding="2,0"/>
+          <RadioButton x:Name="TabVoice" Content="{DynamicResource Str_TabVoice}" GroupName="tab" Style="{StaticResource Seg}" Padding="2,0"/>
+          <RadioButton x:Name="TabModel" Content="{DynamicResource Str_TabModel}" GroupName="tab" Style="{StaticResource Seg}" Padding="2,0"/>
+          <RadioButton x:Name="TabTg" Content="{DynamicResource Str_TabTg}" GroupName="tab" Style="{StaticResource Seg}" Padding="2,0"/>
+          <RadioButton x:Name="TabCmd" Content="{DynamicResource Str_TabCmd}" GroupName="tab" Style="{StaticResource Seg}" Padding="2,0"/>
+          <RadioButton x:Name="TabPlug" Content="{DynamicResource Str_TabPlug}" GroupName="tab" Style="{StaticResource Seg}" Padding="2,0"/>
+          <RadioButton x:Name="TabMore" Content="{DynamicResource Str_TabMore}" GroupName="tab" Style="{StaticResource Seg}" Padding="2,0"/>
         </UniformGrid>
       </Border>
 
@@ -42,25 +42,25 @@
             <Border x:Name="MinimalBanner" CornerRadius="14" Background="{DynamicResource Card}" Padding="14,10" Margin="0,14,0,0"
                     BorderBrush="{DynamicResource Accent}" BorderThickness="1" Visibility="Collapsed">
               <StackPanel>
-                <TextBlock Text="Установлена только диктовка" FontWeight="SemiBold"/>
+                <TextBlock Text="{DynamicResource Str_MinTitle}" FontWeight="SemiBold"/>
                 <TextBlock Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,8"
-                           Text="Команды, имя помощника, ответы голосом, Телеграм и плагины выключены. Кнопка ниже включает их, языковая модель не обязательна."/>
-                <Button x:Name="EnableAssistantBtn" Content="Включить помощника" Style="{StaticResource Flat}" Background="{DynamicResource Accent}" Foreground="White" HorizontalAlignment="Left"/>
+                           Text="{DynamicResource Str_MinSub}"/>
+                <Button x:Name="EnableAssistantBtn" Content="{DynamicResource Str_MinBtn}" Style="{StaticResource Flat}" Background="{DynamicResource Accent}" Foreground="White" HorizontalAlignment="Left"/>
               </StackPanel>
             </Border>
             <TextBlock x:Name="AssistantOnNote" Visibility="Collapsed" FontSize="12" TextWrapping="Wrap" Margin="4,12,0,0"
                        Foreground="{DynamicResource Sub}">
-              <Run Text="Помощник включён. Для свободного разговора можно подключить языковую модель на "/><Hyperlink x:Name="ToModelLink"
-                Foreground="{DynamicResource Accent}"><Run Text="вкладке «Помощник»"/></Hyperlink><Run Text="."/>
+              <Run Text="{DynamicResource Str_AssOn1}"/><Hyperlink x:Name="ToModelLink"
+                Foreground="{DynamicResource Accent}"><Run Text="{DynamicResource Str_AssOnLink}"/></Hyperlink><Run Text="."/>
             </TextBlock>
-            <TextBlock Text="ВКЛЮЧЕНИЕ" Style="{StaticResource Label}"/>
+            <TextBlock Text="{DynamicResource Str_SecPower}" Style="{StaticResource Label}"/>
             <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,4">
               <StackPanel>
                 <Grid Margin="0,8">
                   <StackPanel Margin="0,0,56,0">
                     <StackPanel Orientation="Horizontal">
-                      <TextBlock Text="Диктовка и голосовые команды" FontWeight="SemiBold"/>
-                      <local:HelpTip Text="Главный выключатель SaySo. Держите кнопку диктовки и говорите: текст появится у курсора. Кнопка команды: нажмите и скажите, что сделать. Выключено: модель распознавания выгружается."/>
+                      <TextBlock Text="{DynamicResource Str_DictTitle}" FontWeight="SemiBold"/>
+                      <local:HelpTip Text="{DynamicResource Str_DictTip}"/>
                     </StackPanel>
                     <TextBlock x:Name="DictationSub" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap"/>
                   </StackPanel>
@@ -70,8 +70,8 @@
                 <Grid x:Name="ListenRow" Margin="0,8">
                   <StackPanel Margin="0,0,56,0">
                     <StackPanel Orientation="Horizontal">
-                      <TextBlock x:Name="ListenTitle" Text="Откликаться на имя" FontWeight="SemiBold"/>
-                      <local:HelpTip Text="Помощник откликается на фразу, которая начинается с его имени: «Сэйсо, громкость сорок». Работает в режиме «Всегда» у «Микрофона наготове»: микрофон всё время открыт, около 1% процессора, от батареи это расходует заряд."/>
+                      <TextBlock x:Name="ListenTitle" Text="{DynamicResource Str_ListenTitle}" FontWeight="SemiBold"/>
+                      <local:HelpTip Text="{DynamicResource Str_ListenTip}"/>
                     </StackPanel>
                     <TextBlock x:Name="ListenSub" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap"/>
                   </StackPanel>
@@ -81,8 +81,8 @@
                 <Grid x:Name="GemmaRow" Margin="0,8">
                   <StackPanel Margin="0,0,56,0">
                     <StackPanel Orientation="Horizontal">
-                      <TextBlock x:Name="GemmaTitle" Text="Модель загружена" FontWeight="SemiBold"/>
-                      <local:HelpTip Text="Gemma 3 4B на этом ПК: свободные вопросы и необычные команды. Пока загружена, занимает около 3.8 ГБ памяти. Простые команды работают и без неё."/>
+                      <TextBlock x:Name="GemmaTitle" Text="{DynamicResource Str_GemmaTitle}" FontWeight="SemiBold"/>
+                      <local:HelpTip Text="{DynamicResource Str_GemmaTip}"/>
                     </StackPanel>
                     <TextBlock x:Name="GemmaSub" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap"/>
                   </StackPanel>
@@ -90,19 +90,19 @@
                 </Grid>
               </StackPanel>
             </Border>
-            <TextBlock Text="ПРОЧЕЕ" Style="{StaticResource Label}"/>
+            <TextBlock Text="{DynamicResource Str_SecOther}" Style="{StaticResource Label}"/>
             <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,4">
               <StackPanel>
                 <StackPanel Margin="0,8">
                   <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="Микрофон наготове" FontWeight="SemiBold"/>
-                    <local:HelpTip Text="Пока микрофон открыт, запись начинается сразу и захватывает 0.4 с до нажатия, а в трее горит значок микрофона. Закрытый микрофон просыпается около секунды, и начало фразы может потеряться."/>
+                    <TextBlock Text="{DynamicResource Str_MicReadyTitle}" FontWeight="SemiBold"/>
+                    <local:HelpTip Text="{DynamicResource Str_MicReadyTip}"/>
                   </StackPanel>
                   <Border Style="{StaticResource SegBox}" Margin="0,6,0,0">
                     <UniformGrid Rows="1">
-                      <RadioButton x:Name="MicReadyAlways" Content="Всегда" GroupName="micready" Style="{StaticResource Seg}"/>
-                      <RadioButton x:Name="MicReadyLinger" Content="5 минут" GroupName="micready" Style="{StaticResource Seg}"/>
-                      <RadioButton x:Name="MicReadyPress" Content="При нажатии" GroupName="micready" Style="{StaticResource Seg}"/>
+                      <RadioButton x:Name="MicReadyAlways" Content="{DynamicResource Str_MicReadyAlways}" GroupName="micready" Style="{StaticResource Seg}"/>
+                      <RadioButton x:Name="MicReadyLinger" Content="{DynamicResource Str_MicReadyLinger}" GroupName="micready" Style="{StaticResource Seg}"/>
+                      <RadioButton x:Name="MicReadyPress" Content="{DynamicResource Str_MicReadyPress}" GroupName="micready" Style="{StaticResource Seg}"/>
                     </UniformGrid>
                   </Border>
                   <TextBlock x:Name="MicReadyHint" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0"/>
@@ -111,10 +111,10 @@
                 <Grid Margin="0,8">
                   <StackPanel Margin="0,0,56,0">
                     <StackPanel Orientation="Horizontal">
-                      <TextBlock Text="Звуковой сигнал" FontWeight="SemiBold"/>
-                      <local:HelpTip Text="Писк в начале и в конце записи и когда помощник ждёт следующую фразу. Карточка на экране показывает запись и без него."/>
+                      <TextBlock Text="{DynamicResource Str_BeepTitle}" FontWeight="SemiBold"/>
+                      <local:HelpTip Text="{DynamicResource Str_BeepTip}"/>
                     </StackPanel>
-                    <TextBlock Text="Писк при нажатии кнопки и в конце записи" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap"/>
+                    <TextBlock Text="{DynamicResource Str_BeepSub}" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap"/>
                   </StackPanel>
                   <CheckBox x:Name="BeepSwitch" Style="{StaticResource Switch}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                 </Grid>
@@ -122,10 +122,10 @@
                 <Grid Margin="0,8">
                   <StackPanel Margin="0,0,56,0">
                     <StackPanel Orientation="Horizontal">
-                      <TextBlock Text="Журнал диктовки" FontWeight="SemiBold"/>
-                      <local:HelpTip Text="dictate.log в папке программы: что распознано и выполнено, ошибки. Помогает разобраться, если что-то не сработало. Выключено: в файл пишутся только ошибки."/>
+                      <TextBlock Text="{DynamicResource Str_LogTitle}" FontWeight="SemiBold"/>
+                      <local:HelpTip Text="{DynamicResource Str_LogTip}"/>
                     </StackPanel>
-                    <TextBlock Text="Распознанный текст и события в dictate.log" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap"/>
+                    <TextBlock Text="{DynamicResource Str_LogSub}" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap"/>
                   </StackPanel>
                   <CheckBox x:Name="LogSwitch" Style="{StaticResource Switch}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                 </Grid>
@@ -133,10 +133,10 @@
                 <Grid Margin="0,8">
                   <StackPanel Margin="0,0,56,0">
                     <StackPanel Orientation="Horizontal">
-                      <TextBlock Text="Запускать вместе с Windows" FontWeight="SemiBold"/>
-                      <local:HelpTip Text="SaySo запускается при входе в Windows вместе с диктовкой. Выключено: запуск с ярлыка."/>
+                      <TextBlock Text="{DynamicResource Str_AutostartTitle}" FontWeight="SemiBold"/>
+                      <local:HelpTip Text="{DynamicResource Str_AutostartTip}"/>
                     </StackPanel>
-                    <TextBlock Text="Помощник, диктовка и модель (если не выгружена)" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap"/>
+                    <TextBlock Text="{DynamicResource Str_AutostartSub}" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap"/>
                   </StackPanel>
                   <CheckBox x:Name="AutostartSwitch" Style="{StaticResource Switch}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                 </Grid>
@@ -149,14 +149,14 @@
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
             <StackPanel>
             <StackPanel Orientation="Horizontal" Margin="4,14,0,6">
-              <TextBlock Text="СОЧЕТАНИЯ КЛАВИШ" Style="{StaticResource Label}" Margin="0"/>
-              <local:HelpTip Text="Две кнопки: диктовку держат, команду нажимают. Одна кнопка: коротко нажать для команды, держать для диктовки. Работают поверх игр. На MSI Claw с ClawTweaks кнопка ниже назначит их на M1 (и M2)."/>
+              <TextBlock Text="{DynamicResource Str_SecKeys}" Style="{StaticResource Label}" Margin="0"/>
+              <local:HelpTip Text="{DynamicResource Str_KeysTip}"/>
             </StackPanel>
             <!-- one key for both (tap = command, hold = dictation: dictate.py one_button) or a key each -->
             <Border x:Name="KeysModeBox" Style="{StaticResource SegBox}" Margin="0,0,0,8">
               <UniformGrid Rows="1">
-                <RadioButton x:Name="KeysOne" Content="Одна кнопка" GroupName="keys" Style="{StaticResource Seg}"/>
-                <RadioButton x:Name="KeysTwo" Content="Две кнопки" GroupName="keys" Style="{StaticResource Seg}"/>
+                <RadioButton x:Name="KeysOne" Content="{DynamicResource Str_KeysOne}" GroupName="keys" Style="{StaticResource Seg}"/>
+                <RadioButton x:Name="KeysTwo" Content="{DynamicResource Str_KeysTwo}" GroupName="keys" Style="{StaticResource Seg}"/>
               </UniformGrid>
             </Border>
             <Grid>
@@ -164,25 +164,26 @@
               <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="8"/><RowDefinition/></Grid.RowDefinitions>
               <TextBlock x:Name="HotkeyDictLabel" Text="Диктовка" VerticalAlignment="Center"/>
               <Button x:Name="HotkeyDictation" Grid.Column="1" Style="{StaticResource Flat}" Focusable="True"
-                      ToolTip="Нажмите и затем нужное сочетание. Esc: отмена"/>
-              <TextBlock x:Name="HotkeyCmdLabel" Grid.Row="2" Text="Команда" VerticalAlignment="Center"/>
+                      ToolTip="{DynamicResource Str_HotkeyTip}"/>
+              <TextBlock x:Name="HotkeyCmdLabel" Grid.Row="2" Text="{DynamicResource Str_HotkeyCmdLabel}" VerticalAlignment="Center"/>
               <Button x:Name="HotkeyGemma" Grid.Row="2" Grid.Column="1" Style="{StaticResource Flat}" Focusable="True"
-                      ToolTip="Нажмите и затем нужное сочетание. Esc: отмена"/>
+                      ToolTip="{DynamicResource Str_HotkeyTip}"/>
             </Grid>
             <Grid Margin="0,6,0,0">
-              <TextBlock x:Name="HotkeyHint" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="4,0,110,0"
+              <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <TextBlock x:Name="HotkeyHint" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="4,0,10,0"
                          Text="Диктовку держат, команду нажимают. Кнопку на корпусе назначьте на то же сочетание в её утилите."/>
-              <Button x:Name="HotkeyReset" Content="По умолчанию" Style="{StaticResource Flat}" Height="30" FontSize="12"
-                      HorizontalAlignment="Right" VerticalAlignment="Top"/>
+              <Button x:Name="HotkeyReset" Grid.Column="1" Content="{DynamicResource Str_HotkeyReset}" Style="{StaticResource Flat}" Height="30" FontSize="12"
+                      VerticalAlignment="Top"/>
             </Grid>
             <!-- MSI Claw back buttons in ClawTweaks (ClawButtonsPanel), only where ClawTweaks is installed -->
             <ContentControl x:Name="ClawButtonsHost"/>
             </StackPanel>
             <!-- "Подсветка" only where ClawAmbilight is installed (the Claw): elsewhere two buttons share the row -->
             <UniformGrid x:Name="MainButtons" Grid.Row="1" Rows="1" Margin="0,22,-8,0" VerticalAlignment="Bottom">
-              <Button x:Name="CommandsBtn" Content="Что умеет" Style="{StaticResource Flat}" Margin="0,0,8,0"/>
-              <Button x:Name="AmbiBtn" Content="Подсветка" Style="{StaticResource Flat}" Margin="0,0,8,0"/>
-              <Button x:Name="LogBtn" Content="Журнал" Style="{StaticResource Flat}" Margin="0,0,8,0"/>
+              <Button x:Name="CommandsBtn" Content="{DynamicResource Str_CommandsBtn}" Style="{StaticResource Flat}" Margin="0,0,8,0"/>
+              <Button x:Name="AmbiBtn" Content="{DynamicResource Str_AmbiBtn}" Style="{StaticResource Flat}" Margin="0,0,8,0"/>
+              <Button x:Name="LogBtn" Content="{DynamicResource Str_LogBtn}" Style="{StaticResource Flat}" Margin="0,0,8,0"/>
             </UniformGrid>
           </Grid>
         </Grid>
@@ -192,15 +193,15 @@
           <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="24"/><ColumnDefinition/></Grid.ColumnDefinitions>
           <StackPanel x:Name="VoiceSection">
             <StackPanel Orientation="Horizontal" Margin="4,14,0,6">
-              <TextBlock Text="ГОЛОС ОТВЕТОВ" Style="{StaticResource Label}" Margin="0"/>
-              <local:HelpTip Text="Голоса Windows, новые добавляются в Параметрах: «Время и язык», «Речь». Скорость и громкость меняют только голос помощника."/>
+              <TextBlock Text="{DynamicResource Str_SecSpeak}" Style="{StaticResource Label}" Margin="0"/>
+              <local:HelpTip Text="{DynamicResource Str_SpeakTip}"/>
             </StackPanel>
             <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,4" Margin="0,0,0,12">
               <Grid Margin="0,8">
                 <StackPanel Margin="0,0,56,0">
                   <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="Отвечать голосом" FontWeight="SemiBold"/>
-                    <local:HelpTip Text="Выключено: ответы только на карточке. Сигналы записи и таймера остаются. В «Полностью офлайн» без модели голоса нет всегда."/>
+                    <TextBlock Text="{DynamicResource Str_SpeakTitle}" FontWeight="SemiBold"/>
+                    <local:HelpTip Text="{DynamicResource Str_SpeakOffTip}"/>
                   </StackPanel>
                   <TextBlock x:Name="SpeakHint" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap"/>
                 </StackPanel>
@@ -211,8 +212,8 @@
               <Grid Margin="0,8">
                 <StackPanel Margin="0,0,56,0">
                   <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="Озвучивать команды" FontWeight="SemiBold"/>
-                    <local:HelpTip Text="Короткое подтверждение голосом после команды: «TDP 20 ватт. Установлено». Работает, когда включено «Отвечать голосом»."/>
+                    <TextBlock Text="{DynamicResource Str_SpeakCmdTitle}" FontWeight="SemiBold"/>
+                    <local:HelpTip Text="{DynamicResource Str_SpeakCmdTip}"/>
                   </StackPanel>
                   <TextBlock x:Name="SpeakCmdHint" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap"/>
                 </StackPanel>
@@ -222,22 +223,22 @@
             <Grid>
               <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="10"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <ComboBox x:Name="VoiceBox" Style="{StaticResource Combo}"/>
-              <Button x:Name="VoiceTestBtn" Grid.Column="2" Content="Послушать" Style="{StaticResource Flat}"/>
+              <Button x:Name="VoiceTestBtn" Grid.Column="2" Content="{DynamicResource Str_VoiceTest}" Style="{StaticResource Flat}"/>
             </Grid>
             <Grid Margin="0,12,0,0">
               <Grid.ColumnDefinitions><ColumnDefinition Width="90"/><ColumnDefinition/><ColumnDefinition Width="60"/></Grid.ColumnDefinitions>
               <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="8"/><RowDefinition/></Grid.RowDefinitions>
-              <TextBlock Text="Скорость" VerticalAlignment="Center"/>
+              <TextBlock Text="{DynamicResource Str_RateLabel}" VerticalAlignment="Center"/>
               <Slider x:Name="RateSlider" Grid.Column="1" Minimum="-5" Maximum="5" TickFrequency="1" IsSnapToTickEnabled="True"/>
               <TextBlock x:Name="RateText" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" FontWeight="SemiBold"/>
-              <TextBlock Grid.Row="2" Text="Громкость" VerticalAlignment="Center"/>
+              <TextBlock Grid.Row="2" Text="{DynamicResource Str_VolLabel}" VerticalAlignment="Center"/>
               <Slider x:Name="VolumeSlider" Grid.Row="2" Grid.Column="1" Minimum="10" Maximum="100" TickFrequency="5" IsSnapToTickEnabled="True"/>
               <TextBlock x:Name="VolumeText" Grid.Row="2" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" FontWeight="SemiBold"/>
             </Grid>
             <StackPanel x:Name="SileroSection">
               <StackPanel Orientation="Horizontal" Margin="4,14,0,6">
-                <TextBlock Text="ЕСТЕСТВЕННЫЙ ГОЛОС" Style="{StaticResource Label}" Margin="0"/>
-                <local:HelpTip Text="Silero: русские нейросетевые голоса, звучат живее голосов Windows. Пока модель загружена, она занимает около 800 МБ памяти. На батарее помощник говорит голосом Windows, а модель остаётся в памяти. Голоса Silero появляются в общем списке голосов."/>
+                <TextBlock Text="{DynamicResource Str_SecSilero}" Style="{StaticResource Label}" Margin="0"/>
+                <local:HelpTip Text="{DynamicResource Str_SileroTip}"/>
               </StackPanel>
               <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,12" Margin="0,0,0,12">
                 <StackPanel>
@@ -245,57 +246,57 @@
                   <TextBlock x:Name="SileroHint" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,10"/>
                   <Grid x:Name="SileroDeviceRow" Margin="0,0,0,10">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="90"/><ColumnDefinition/></Grid.ColumnDefinitions>
-                    <TextBlock Text="Устройство" VerticalAlignment="Center"/>
+                    <TextBlock Text="{DynamicResource Str_SileroDevLabel}" VerticalAlignment="Center"/>
                     <ComboBox x:Name="SileroDevice" Grid.Column="1" Style="{StaticResource Combo}"/>
                   </Grid>
                   <WrapPanel>
                     <Button x:Name="SileroMainBtn" Style="{StaticResource Flat}" Background="{DynamicResource Accent}" Foreground="White" Margin="0,0,8,6"/>
-                    <Button x:Name="SileroRemoveBtn" Content="Удалить" Style="{StaticResource Flat}" Margin="0,0,0,6"/>
+                    <Button x:Name="SileroRemoveBtn" Content="{DynamicResource Str_SileroRemove}" Style="{StaticResource Flat}" Margin="0,0,0,6"/>
                   </WrapPanel>
                   <TextBlock Foreground="{DynamicResource Sub}" FontSize="11" TextWrapping="Wrap" Margin="0,6,0,0"
-                             Text="Модель скачивается с сервера авторов Silero, условия использования: github.com/snakers4/silero-models"/>
+                             Text="{DynamicResource Str_SileroLicense}"/>
                 </StackPanel>
               </Border>
             </StackPanel>
           </StackPanel>
           <StackPanel Grid.Column="2" x:Name="MicSection">
             <StackPanel Orientation="Horizontal" Margin="4,14,0,6">
-              <TextBlock Text="МИКРОФОН (ЗАПИСЬ ЗВУКА)" Style="{StaticResource Label}" Margin="0"/>
-              <local:HelpTip Text="Устройство для диктовки и команд: встроенный массив микрофонов, гарнитура или Bluetooth-наушники. «По умолчанию» берёт устройство из параметров Windows."/>
+              <TextBlock Text="{DynamicResource Str_SecMic}" Style="{StaticResource Label}" Margin="0"/>
+              <local:HelpTip Text="{DynamicResource Str_MicTip}"/>
             </StackPanel>
             <Grid>
               <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <ComboBox x:Name="MicBox" Style="{StaticResource Combo}"/>
               <Button x:Name="MicRefreshBtn" Grid.Column="2" Content="&#xE72C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                      ToolTip="Обновить список устройств" Style="{StaticResource Flat}" Width="36" Padding="0"/>
+                      ToolTip="{DynamicResource Str_MicRefreshTip}" Style="{StaticResource Flat}" Width="36" Padding="0"/>
             </Grid>
             <Grid Margin="0,8,0,0">
               <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
-              <Button x:Name="MicTestBtn" Content="Проверить" Style="{StaticResource Flat}" Padding="16,0"/>
+              <Button x:Name="MicTestBtn" Content="{DynamicResource Str_MicTestBtn}" Style="{StaticResource Flat}" Padding="16,0"/>
               <TextBlock x:Name="MicHeardText" Grid.Column="1" Foreground="{DynamicResource Sub}" FontSize="12"
                          TextWrapping="Wrap" VerticalAlignment="Center" Margin="10,0,0,0"
-                         Text="Нажмите «Проверить» и скажите фразу"/>
+                         Text="{DynamicResource Str_MicHeardInit}"/>
             </Grid>
             <StackPanel Orientation="Horizontal" Margin="4,14,0,6">
-              <TextBlock Text="ОБРАБОТКА МИКРОФОНА" Style="{StaticResource Label}" Margin="0"/>
-              <local:HelpTip Text="Аппаратная: шум и музыку убирает драйвер микрофона (Intel Smart Sound на MSI Claw). Для Bluetooth-гарнитур и внешних микрофонов выбирайте «Обычная»."/>
+              <TextBlock Text="{DynamicResource Str_SecMicProc}" Style="{StaticResource Label}" Margin="0"/>
+              <local:HelpTip Text="{DynamicResource Str_MicProcTip}"/>
             </StackPanel>
             <Border Style="{StaticResource SegBox}">
               <UniformGrid Rows="1">
-                <RadioButton x:Name="MicProcHw" Content="Аппаратная" GroupName="micproc" Style="{StaticResource Seg}"/>
-                <RadioButton x:Name="MicProcOff" Content="Обычная" GroupName="micproc" Style="{StaticResource Seg}"/>
+                <RadioButton x:Name="MicProcHw" Content="{DynamicResource Str_MicProcHw}" GroupName="micproc" Style="{StaticResource Seg}"/>
+                <RadioButton x:Name="MicProcOff" Content="{DynamicResource Str_MicProcOff}" GroupName="micproc" Style="{StaticResource Seg}"/>
               </UniformGrid>
             </Border>
             <Grid Margin="0,6,0,0">
-              <TextBlock x:Name="MicProcHint" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="4,0,140,0"
-                         Text="Аппаратная работает для встроенного массива. Для гарнитур лучше «Обычная»."/>
-              <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top">
-                <Button x:Name="MicFxBtn" Content="Звук в Windows" Style="{StaticResource Flat}" Height="30" FontSize="12"/>
-                <local:HelpTip Text="Открывает свойства микрофона в Windows."/>
+              <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <TextBlock x:Name="MicProcHint" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="4,0,10,0"/>
+              <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
+                <Button x:Name="MicFxBtn" Content="{DynamicResource Str_MicFxBtn}" Style="{StaticResource Flat}" Height="30" FontSize="12"/>
+                <local:HelpTip Text="{DynamicResource Str_MicFxTip}"/>
               </StackPanel>
             </Grid>
             <TextBlock x:Name="VoiceHint" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="4,10,0,0"
-                       Text="Микрофон переключается автоматически после выбора."/>
+                       Text="{DynamicResource Str_VoiceHint}"/>
           </StackPanel>
         </Grid>
 
@@ -305,55 +306,56 @@
           <StackPanel>
             <StackPanel x:Name="NameSection">
             <StackPanel Orientation="Horizontal" Margin="4,14,0,6">
-              <TextBlock Text="ИМЯ ПОМОЩНИКА" Style="{StaticResource Label}" Margin="0"/>
-              <local:HelpTip Text="На это слово откликается помощник, так он себя и называет. Лучше 2-3 слога, не похожие на частые слова. «Тренировать имя» учит распознавание вашему произношению."/>
+              <TextBlock Text="{DynamicResource Str_SecName}" Style="{StaticResource Label}" Margin="0"/>
+              <local:HelpTip Text="{DynamicResource Str_NameTip}"/>
             </StackPanel>
             <Grid>
               <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="10"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <TextBox x:Name="NameBox" Style="{StaticResource Field}"/>
-              <Button x:Name="NameBtn" Grid.Column="2" Content="Сохранить" Style="{StaticResource Flat}" Background="{DynamicResource Accent}" Foreground="White"/>
+              <Button x:Name="NameBtn" Grid.Column="2" Content="{DynamicResource Str_SaveBtn}" Style="{StaticResource Flat}" Background="{DynamicResource Accent}" Foreground="White"/>
             </Grid>
             <Grid Margin="0,6,0,0">
-              <TextBlock x:Name="NameHint" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="4,0,120,0"
-                         Text="Зовите по имени в начале фразы: «Сэйсо, громкость сорок»."/>
-              <Button x:Name="TrainBtn" Content="Тренировать имя" Style="{StaticResource Flat}" Height="30" FontSize="12"
-                      HorizontalAlignment="Right" VerticalAlignment="Top"/>
+              <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <TextBlock x:Name="NameHint" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="4,0,10,0"
+                         Text="{DynamicResource Str_NameHintInit}"/>
+              <Button x:Name="TrainBtn" Grid.Column="1" Content="{DynamicResource Str_TrainBtn}" Style="{StaticResource Flat}" Height="30" FontSize="12"
+                      VerticalAlignment="Top"/>
             </Grid>
             </StackPanel>
             <StackPanel Orientation="Horizontal" Margin="4,14,0,6">
-              <TextBlock Text="ПОМОЩНИК И ЯЗЫКОВАЯ МОДЕЛЬ" Style="{StaticResource Label}" Margin="0"/>
-              <local:HelpTip Text="Модель нужна для разговора и необычных команд, без неё работают команды из «Что умеет». Локально: Gemma на этом ПК, около 4 ГБ памяти. Свой сервер: Ollama, LM Studio. Облако: Gemini, нужен ключ."/>
+              <TextBlock Text="{DynamicResource Str_SecModel}" Style="{StaticResource Label}" Margin="0"/>
+              <local:HelpTip Text="{DynamicResource Str_ModelTip}"/>
             </StackPanel>
             <!-- what is saved and working now, apart from the choice below (which is only a draft until «Сохранить») -->
             <Border x:Name="ModelNowBox" CornerRadius="12" Padding="12,8" Margin="0,0,0,8" BorderThickness="1">
               <TextBlock x:Name="ModelNow" TextWrapping="Wrap" FontWeight="SemiBold"/>
             </Border>
             <Border Style="{StaticResource SegBox}">
-              <Grid><!-- widths after the labels -->
-                <Grid.ColumnDefinitions><ColumnDefinition Width="10*"/><ColumnDefinition Width="9*"/><ColumnDefinition Width="12*"/><ColumnDefinition Width="7*"/></Grid.ColumnDefinitions>
-                <RadioButton x:Name="ProvNone" Grid.Column="0" Content="Без модели" GroupName="prov" Style="{StaticResource Seg}"/>
-                <RadioButton x:Name="ProvNpu" Grid.Column="1" Content="Локально" GroupName="prov" Style="{StaticResource Seg}"/>
-                <RadioButton x:Name="ProvServer" Grid.Column="2" Content="Свой сервер" GroupName="prov" Style="{StaticResource Seg}"/>
-                <RadioButton x:Name="ProvCloud" Grid.Column="3" Content="Облако" GroupName="prov" Style="{StaticResource Seg}"/>
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="10*"/><ColumnDefinition Width="8*"/><ColumnDefinition Width="10*"/><ColumnDefinition Width="7*"/></Grid.ColumnDefinitions>
+                <RadioButton x:Name="ProvNone" Grid.Column="0" Content="{DynamicResource Str_ProvNone}" GroupName="prov" Style="{StaticResource Seg}"/>
+                <RadioButton x:Name="ProvNpu" Grid.Column="1" Content="{DynamicResource Str_ProvNpu}" GroupName="prov" Style="{StaticResource Seg}"/>
+                <RadioButton x:Name="ProvServer" Grid.Column="2" Content="{DynamicResource Str_ProvServer}" GroupName="prov" Style="{StaticResource Seg}"/>
+                <RadioButton x:Name="ProvCloud" Grid.Column="3" Content="{DynamicResource Str_ProvCloud}" GroupName="prov" Style="{StaticResource Seg}"/>
               </Grid>
             </Border>
             <TextBlock x:Name="ProvHint" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="4,8,0,0"/>
-            <TextBlock Text="ИНТЕРНЕТ" Style="{StaticResource Label}"/>
+            <TextBlock Text="{DynamicResource Str_SecNet}" Style="{StaticResource Label}"/>
             <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,4">
               <Grid Margin="0,8">
                 <StackPanel Margin="0,0,56,0">
                   <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="Полностью офлайн" FontWeight="SemiBold"/>
-                    <local:HelpTip Text="Отключает погоду, поиск, Википедию, облако и свой сервер. Остаются диктовка, команды, плагины, Телеграм и Gemma на этом ПК. С «Без модели»: только команды, без голоса."/>
+                    <TextBlock Text="{DynamicResource Str_OffTitle}" FontWeight="SemiBold"/>
+                    <local:HelpTip Text="{DynamicResource Str_OffTip}"/>
                   </StackPanel>
-                  <TextBlock Text="Без погоды, поиска, Википедии, облака и своего сервера. Диктовка, команды и Телеграм работают" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap"/>
+                  <TextBlock Text="{DynamicResource Str_OffSub}" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap"/>
                 </StackPanel>
                 <CheckBox x:Name="OfflineSwitch" Style="{StaticResource Switch}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
               </Grid>
             </Border>
             <StackPanel x:Name="FollowLabel" Orientation="Horizontal" Margin="4,14,0,6">
-              <TextBlock Text="СЛУШАТЬ ПОСЛЕ ОТВЕТА" Style="{StaticResource Label}" Margin="0"/>
-              <local:HelpTip Text="Сколько секунд помощник ждёт следующую фразу без имени и кнопки. 0: не ждёт. Пока ждёт, музыка звучит тише."/>
+              <TextBlock Text="{DynamicResource Str_SecFollow}" Style="{StaticResource Label}" Margin="0"/>
+              <local:HelpTip Text="{DynamicResource Str_FollowTip}"/>
             </StackPanel>
             <Grid x:Name="FollowRow">
               <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="60"/></Grid.ColumnDefinitions>
@@ -364,42 +366,42 @@
           <StackPanel Grid.Column="2">
             <StackPanel x:Name="NpuFields" Visibility="Collapsed">
               <StackPanel Orientation="Horizontal" Margin="4,14,0,6">
-                <TextBlock Text="ГДЕ ЗАПУСКАТЬ GEMMA" Style="{StaticResource Label}" Margin="0"/>
-                <local:HelpTip Text="NPU: экономно, видеокарта свободна для игр. Видеокарта: быстрее всего. Процессор: на любом ПК, но медленно. Около 4 ГБ памяти в любом случае."/>
+                <TextBlock Text="{DynamicResource Str_SecLlmDev}" Style="{StaticResource Label}" Margin="0"/>
+                <local:HelpTip Text="{DynamicResource Str_LlmDevTip}"/>
               </StackPanel>
               <Border Style="{StaticResource SegBox}">
-                <Grid><!-- widths after the labels -->
-                  <Grid.ColumnDefinitions><ColumnDefinition Width="6*"/><ColumnDefinition Width="5*"/><ColumnDefinition Width="11*"/><ColumnDefinition Width="10*"/></Grid.ColumnDefinitions>
-                  <RadioButton x:Name="LlmDevAuto" Grid.Column="0" Content="Авто" GroupName="llmdev" Style="{StaticResource Seg}"/>
+                <Grid>
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="6*"/><ColumnDefinition Width="5*"/><ColumnDefinition Width="10*"/><ColumnDefinition Width="9*"/></Grid.ColumnDefinitions>
+                  <RadioButton x:Name="LlmDevAuto" Grid.Column="0" Content="{DynamicResource Str_Auto}" GroupName="llmdev" Style="{StaticResource Seg}"/>
                   <RadioButton x:Name="LlmDevNpu" Grid.Column="1" Content="NPU" GroupName="llmdev" Style="{StaticResource Seg}"/>
-                  <RadioButton x:Name="LlmDevGpu" Grid.Column="2" Content="Видеокарта" GroupName="llmdev" Style="{StaticResource Seg}"/>
-                  <RadioButton x:Name="LlmDevCpu" Grid.Column="3" Content="Процессор" GroupName="llmdev" Style="{StaticResource Seg}"/>
+                  <RadioButton x:Name="LlmDevGpu" Grid.Column="2" Content="{DynamicResource Str_Gpu}" GroupName="llmdev" Style="{StaticResource Seg}"/>
+                  <RadioButton x:Name="LlmDevCpu" Grid.Column="3" Content="{DynamicResource Str_Cpu}" GroupName="llmdev" Style="{StaticResource Seg}"/>
                 </Grid>
               </Border>
               <TextBlock x:Name="GemmaState" FontSize="12" TextWrapping="Wrap" Margin="4,10,0,0"/>
               <StackPanel x:Name="GemmaGet">
-                <TextBlock Text="ТОКЕН HUGGING FACE (НЕ СОХРАНЯЕТСЯ)" Style="{StaticResource Label}"/>
+                <TextBlock Text="{DynamicResource Str_SecHf}" Style="{StaticResource Label}"/>
                 <PasswordBox x:Name="HfTokenBox" Style="{StaticResource Secret}"/>
                 <Grid Margin="0,8,0,0">
                   <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
-                  <Button x:Name="GemmaHowBtn" Content="Как получить токен" Style="{StaticResource Flat}"/>
-                  <Button x:Name="GemmaGetBtn" Grid.Column="2" Content="Скачать Gemma" Style="{StaticResource Flat}"/>
+                  <Button x:Name="GemmaHowBtn" Content="{DynamicResource Str_GemmaHow}" Style="{StaticResource Flat}"/>
+                  <Button x:Name="GemmaGetBtn" Grid.Column="2" Content="{DynamicResource Str_GemmaGet}" Style="{StaticResource Flat}"/>
                 </Grid>
               </StackPanel>
             </StackPanel>
             <StackPanel x:Name="ServerFields">
-              <TextBlock Text="АДРЕС (OPENAI-СОВМЕСТИМЫЙ)" Style="{StaticResource Label}"/>
+              <TextBlock Text="{DynamicResource Str_SecUrl}" Style="{StaticResource Label}"/>
               <TextBox x:Name="UrlBox" Style="{StaticResource Field}"/>
-              <TextBlock Text="МОДЕЛЬ" Style="{StaticResource Label}"/>
+              <TextBlock Text="{DynamicResource Str_SecModelName}" Style="{StaticResource Label}"/>
               <TextBox x:Name="ModelBox" Style="{StaticResource Field}"/>
-              <TextBlock Text="КЛЮЧ API (ХРАНИТСЯ ЗАШИФРОВАННЫМ)" Style="{StaticResource Label}"/>
+              <TextBlock Text="{DynamicResource Str_SecApiKey}" Style="{StaticResource Label}"/>
               <PasswordBox x:Name="KeyBox" Style="{StaticResource Secret}"/>
-              <Button x:Name="GeminiKeyBtn" Content="Получить бесплатный ключ Gemini" Style="{StaticResource Flat}" Margin="0,8,0,0"/>
+              <Button x:Name="GeminiKeyBtn" Content="{DynamicResource Str_GeminiKeyBtn}" Style="{StaticResource Flat}" Margin="0,8,0,0"/>
             </StackPanel>
             <Grid Margin="0,12,0,0">
               <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
-              <Button x:Name="ModelSaveBtn" Content="Сохранить" Style="{StaticResource Flat}" Background="{DynamicResource Accent}" Foreground="White"/>
-              <Button x:Name="ModelTestBtn" Grid.Column="2" Content="Проверить" Style="{StaticResource Flat}"/>
+              <Button x:Name="ModelSaveBtn" Content="{DynamicResource Str_SaveBtn}" Style="{StaticResource Flat}" Background="{DynamicResource Accent}" Foreground="White"/>
+              <Button x:Name="ModelTestBtn" Grid.Column="2" Content="{DynamicResource Str_TestBtn}" Style="{StaticResource Flat}"/>
             </Grid>
             <TextBlock x:Name="ModelStatus" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="4,8,0,0"/>
           </StackPanel>
@@ -410,37 +412,37 @@
           <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="20"/><ColumnDefinition/></Grid.ColumnDefinitions>
           <StackPanel>
           <StackPanel Orientation="Horizontal" Margin="4,14,0,6">
-            <TextBlock Text="СВОЙ БОТ В ТЕЛЕГРАМЕ" Style="{StaticResource Label}" Margin="0"/>
-            <local:HelpTip Text="Помощник присылает в ваш личный бот скриншоты, файлы и ответы: «отправь это в телеграм». Токен хранится зашифрованным."/>
+            <TextBlock Text="{DynamicResource Str_SecTg}" Style="{StaticResource Label}" Margin="0"/>
+            <local:HelpTip Text="{DynamicResource Str_TgTip}"/>
           </StackPanel>
           <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource Sub}" FontSize="12" Margin="4,0,0,8"
-                     Text="1. Создайте бота у @BotFather и скопируйте токен.  2. Вставьте токен ниже.  3. Впишите ID чата или напишите боту /start и нажмите «Привязать»."/>
-          <TextBlock Text="ТОКЕН БОТА (ХРАНИТСЯ ЗАШИФРОВАННЫМ)" Style="{StaticResource Label}"/>
+                     Text="{DynamicResource Str_TgSteps}"/>
+          <TextBlock Text="{DynamicResource Str_SecTgToken}" Style="{StaticResource Label}"/>
           <PasswordBox x:Name="TgTokenBox" Style="{StaticResource Secret}"/>
-          <TextBlock Text="ID ЧАТА" Style="{StaticResource Label}"/>
+          <TextBlock Text="{DynamicResource Str_SecTgChat}" Style="{StaticResource Label}"/>
           <TextBox x:Name="TgChatBox" Style="{StaticResource Field}"/>
           <Grid Margin="0,10,0,0">
             <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
-            <Button x:Name="TgLinkBtn" Content="Привязать" Style="{StaticResource Flat}" Background="{DynamicResource Accent}" Foreground="White"/>
-            <Button x:Name="TgTestBtn" Grid.Column="2" Content="Отправить проверку" Style="{StaticResource Flat}"/>
+            <Button x:Name="TgLinkBtn" Content="{DynamicResource Str_TgLink}" Style="{StaticResource Flat}" Background="{DynamicResource Accent}" Foreground="White"/>
+            <Button x:Name="TgTestBtn" Grid.Column="2" Content="{DynamicResource Str_TgTest}" Style="{StaticResource Flat}"/>
           </Grid>
           <TextBlock x:Name="TgStatus" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="4,8,0,0"/>
           </StackPanel>
           <!-- what the linked bot is for: the voice phrases that use it -->
           <StackPanel Grid.Column="2">
-            <TextBlock Text="ЧТО МОЖНО СКАЗАТЬ" Style="{StaticResource Label}"/>
+            <TextBlock Text="{DynamicResource Str_SecTgEx}" Style="{StaticResource Label}"/>
             <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="16,12">
               <TextBlock TextWrapping="Wrap" LineHeight="22">
-                <Run Text="«Скриншот в телеграм»"/><LineBreak/>
-                <Run Text="«Напиши в телеграм купить хлеб»"/><LineBreak/>
-                <Run Text="«Отправь последнее фото» или «отправь скачанный файл»"/><LineBreak/>
-                <Run Text="«Найди файл отчёт», потом «отправь этот файл в телеграм»"/><LineBreak/>
-                <Run Text="После ответа: «отправь это в телеграм»"/><LineBreak/>
-                <Run Text="«Отправь список команд в телеграм»"/>
+                <Run Text="{DynamicResource Str_TgEx1}"/><LineBreak/>
+                <Run Text="{DynamicResource Str_TgEx2}"/><LineBreak/>
+                <Run Text="{DynamicResource Str_TgEx3}"/><LineBreak/>
+                <Run Text="{DynamicResource Str_TgEx4}"/><LineBreak/>
+                <Run Text="{DynamicResource Str_TgEx5}"/><LineBreak/>
+                <Run Text="{DynamicResource Str_TgEx6}"/>
               </TextBlock>
             </Border>
             <TextBlock Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="4,8,0,0"
-                       Text="Сообщения идут только в ваш чат с вашим ботом. Команды из Телеграма помощник не принимает."/>
+                       Text="{DynamicResource Str_TgPrivacy}"/>
           </StackPanel>
         </Grid>
 
@@ -449,40 +451,40 @@
           <Grid.ColumnDefinitions><ColumnDefinition Width="300"/><ColumnDefinition Width="20"/><ColumnDefinition/></Grid.ColumnDefinitions>
           <StackPanel>
             <StackPanel Orientation="Horizontal" Margin="4,14,0,6">
-              <TextBlock Text="МОИ КОМАНДЫ" Style="{StaticResource Label}" Margin="0"/>
-              <local:HelpTip Text="Свои фразы и действия: сайт, программа, папка, сочетание клавиш, текст, webhook или PowerShell (с подтверждением). Срабатывают раньше встроенных. «*» ловит любой хвост: «найди в ютубе *»."/>
+              <TextBlock Text="{DynamicResource Str_SecMyCmd}" Style="{StaticResource Label}" Margin="0"/>
+              <local:HelpTip Text="{DynamicResource Str_MyCmdTip}"/>
             </StackPanel>
             <ListBox x:Name="CmdList" Style="{StaticResource Rows}" Height="250"/>
             <Grid Margin="0,8,0,0">
               <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
-              <Button x:Name="CmdNewBtn" Content="Новая" Style="{StaticResource Flat}"/>
-              <Button x:Name="CmdDelBtn" Grid.Column="2" Content="Удалить" Style="{StaticResource Flat}"/>
+              <Button x:Name="CmdNewBtn" Content="{DynamicResource Str_CmdNew}" Style="{StaticResource Flat}"/>
+              <Button x:Name="CmdDelBtn" Grid.Column="2" Content="{DynamicResource Str_CmdDel}" Style="{StaticResource Flat}"/>
             </Grid>
           </StackPanel>
           <StackPanel Grid.Column="2">
-            <TextBlock Text="ФРАЗЫ (ПО ОДНОЙ В СТРОКЕ, * = ЛЮБОЙ ХВОСТ)" Style="{StaticResource Label}"/>
+            <TextBlock Text="{DynamicResource Str_SecCmdSay}" Style="{StaticResource Label}"/>
             <TextBox x:Name="CmdSay" Style="{StaticResource Field}" Height="56" AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top"/>
-            <TextBlock Text="ДЕЙСТВИЕ" Style="{StaticResource Label}"/>
+            <TextBlock Text="{DynamicResource Str_SecCmdDo}" Style="{StaticResource Label}"/>
             <ComboBox x:Name="CmdDo" Style="{StaticResource Combo}"/>
-            <TextBlock x:Name="CmdArgLabel" Text="ПАРАМЕТР" Style="{StaticResource Label}"/>
+            <TextBlock x:Name="CmdArgLabel" Text="{DynamicResource Str_SecCmdArg}" Style="{StaticResource Label}"/>
             <Grid>
               <TextBox x:Name="CmdArg" Style="{StaticResource Field}"/>
               <!-- placeholder while the field is empty (set per action in code) -->
               <TextBlock x:Name="CmdArgHint" IsHitTestVisible="False" Margin="14,0,0,0" VerticalAlignment="Center"
                          Foreground="{DynamicResource Sub}" Visibility="Collapsed"/>
             </Grid>
-            <TextBlock Text="ОТВЕТ ПОМОЩНИКА (НЕОБЯЗАТЕЛЬНО)" Style="{StaticResource Label}"/>
+            <TextBlock Text="{DynamicResource Str_SecCmdReply}" Style="{StaticResource Label}"/>
             <TextBox x:Name="CmdReply" Style="{StaticResource Field}"/>
             <Grid Margin="0,12,0,0">
               <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
-              <Button x:Name="CmdSaveBtn" Content="Сохранить" Style="{StaticResource Flat}" Background="{DynamicResource Accent}" Foreground="White"/>
-              <Button x:Name="CmdFolderBtn" Grid.Column="2" Content="Открыть файл" Style="{StaticResource Flat}"/>
+              <Button x:Name="CmdSaveBtn" Content="{DynamicResource Str_SaveBtn}" Style="{StaticResource Flat}" Background="{DynamicResource Accent}" Foreground="White"/>
+              <Button x:Name="CmdFolderBtn" Grid.Column="2" Content="{DynamicResource Str_CmdFolder}" Style="{StaticResource Flat}"/>
             </Grid>
-            <TextBlock Text="ПРОВЕРИТЬ ФРАЗУ" Style="{StaticResource Label}"/>
+            <TextBlock Text="{DynamicResource Str_SecCmdTest}" Style="{StaticResource Label}"/>
             <Grid>
               <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="10"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <TextBox x:Name="CmdTestBox" Style="{StaticResource Field}"/>
-              <Button x:Name="CmdTestBtn" Grid.Column="2" Content="Проверить" Style="{StaticResource Flat}"/>
+              <Button x:Name="CmdTestBtn" Grid.Column="2" Content="{DynamicResource Str_TestBtn}" Style="{StaticResource Flat}"/>
             </Grid>
             <TextBlock x:Name="CmdStatus" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="4,6,0,0"/>
           </StackPanel>
@@ -491,14 +493,15 @@
         <!-- ================= plugins ================= -->
         <StackPanel x:Name="PagePlug" Visibility="Collapsed">
           <StackPanel Orientation="Horizontal" Margin="4,14,0,6">
-            <TextBlock Text="ПЛАГИНЫ" Style="{StaticResource Label}" Margin="0"/>
-            <local:HelpTip Text="Команды для отдельных программ, например ClawAmbilight или ClawTweaks. Плагин без своей программы молчит, выключенный не загружается."/>
+            <TextBlock Text="{DynamicResource Str_SecPlug}" Style="{StaticResource Label}" Margin="0"/>
+            <local:HelpTip Text="{DynamicResource Str_PlugTip}"/>
           </StackPanel>
           <ListBox x:Name="PlugList" Style="{StaticResource Rows}" Height="300"/>
           <Grid Margin="0,10,0,0">
-            <TextBlock Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="4,0,200,0" VerticalAlignment="Center"
-                       Text="Свой плагин: Python-файл с функцией register(api) в папке плагинов. Изменения подхватываются сами."/>
-            <Button x:Name="PlugFolderBtn" Content="Открыть папку плагинов" Style="{StaticResource Flat}" HorizontalAlignment="Right"/>
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <TextBlock Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="4,0,12,0" VerticalAlignment="Center"
+                       Text="{DynamicResource Str_PlugSub}"/>
+            <Button x:Name="PlugFolderBtn" Grid.Column="1" Content="{DynamicResource Str_PlugFolder}" Style="{StaticResource Flat}"/>
           </Grid>
         </StackPanel>
 
@@ -507,59 +510,70 @@
           <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="24"/><ColumnDefinition/></Grid.ColumnDefinitions>
           <StackPanel>
             <StackPanel Orientation="Horizontal" Margin="4,14,0,6">
-              <TextBlock Text="МОДЕЛЬ РАСПОЗНАВАНИЯ" Style="{StaticResource Label}" Margin="0"/>
-              <local:HelpTip Text="Быстрая: Whisper small, меньше памяти, под музыку ошибается чаще. Точная: Whisper turbo, почти без ошибок, на NPU в первый раз готовится около 6 минут. Замеры в инструкции."/>
+              <TextBlock Text="{DynamicResource Str_SecStt}" Style="{StaticResource Label}" Margin="0"/>
+              <local:HelpTip Text="{DynamicResource Str_SttTip}"/>
             </StackPanel>
             <Border Style="{StaticResource SegBox}">
               <UniformGrid Rows="1">
-                <RadioButton x:Name="SttAuto" Content="Авто" GroupName="stt" Style="{StaticResource Seg}"/>
-                <RadioButton x:Name="SttSmall" Content="Быстрая" GroupName="stt" Style="{StaticResource Seg}"/>
-                <RadioButton x:Name="SttTurbo" Content="Точная" GroupName="stt" Style="{StaticResource Seg}"/>
+                <RadioButton x:Name="SttAuto" Content="{DynamicResource Str_Auto}" GroupName="stt" Style="{StaticResource Seg}"/>
+                <RadioButton x:Name="SttSmall" Content="{DynamicResource Str_SttSmall}" GroupName="stt" Style="{StaticResource Seg}"/>
+                <RadioButton x:Name="SttTurbo" Content="{DynamicResource Str_SttTurbo}" GroupName="stt" Style="{StaticResource Seg}"/>
               </UniformGrid>
             </Border>
             <StackPanel Orientation="Horizontal" Margin="4,14,0,6">
-              <TextBlock Text="ГДЕ РАСПОЗНАВАТЬ РЕЧЬ" Style="{StaticResource Label}" Margin="0"/>
-              <local:HelpTip Text="NPU: экономно, видеокарта свободна для игр. Видеокарта: быстрее всего. Процессор: на любом ПК, но медленнее. Смена перезапускает диктовку."/>
+              <TextBlock Text="{DynamicResource Str_SecSttDev}" Style="{StaticResource Label}" Margin="0"/>
+              <local:HelpTip Text="{DynamicResource Str_SttDevTip}"/>
             </StackPanel>
             <Border Style="{StaticResource SegBox}">
-              <Grid><!-- widths after the labels -->
-                <Grid.ColumnDefinitions><ColumnDefinition Width="6*"/><ColumnDefinition Width="5*"/><ColumnDefinition Width="11*"/><ColumnDefinition Width="10*"/></Grid.ColumnDefinitions>
-                <RadioButton x:Name="DevAuto" Grid.Column="0" Content="Авто" GroupName="dev" Style="{StaticResource Seg}"/>
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="6*"/><ColumnDefinition Width="5*"/><ColumnDefinition Width="10*"/><ColumnDefinition Width="9*"/></Grid.ColumnDefinitions>
+                <RadioButton x:Name="DevAuto" Grid.Column="0" Content="{DynamicResource Str_Auto}" GroupName="dev" Style="{StaticResource Seg}"/>
                 <RadioButton x:Name="DevNpu" Grid.Column="1" Content="NPU" GroupName="dev" Style="{StaticResource Seg}"/>
-                <RadioButton x:Name="DevGpu" Grid.Column="2" Content="Видеокарта" GroupName="dev" Style="{StaticResource Seg}"/>
-                <RadioButton x:Name="DevCpu" Grid.Column="3" Content="Процессор" GroupName="dev" Style="{StaticResource Seg}"/>
+                <RadioButton x:Name="DevGpu" Grid.Column="2" Content="{DynamicResource Str_Gpu}" GroupName="dev" Style="{StaticResource Seg}"/>
+                <RadioButton x:Name="DevCpu" Grid.Column="3" Content="{DynamicResource Str_Cpu}" GroupName="dev" Style="{StaticResource Seg}"/>
               </Grid>
             </Border>
-            <TextBlock x:Name="HwText" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="4,8,0,0" Text="Определяю железо…"/>
+            <TextBlock x:Name="HwText" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="4,8,0,0" Text="{DynamicResource Str_HwInit}"/>
             <TextBlock x:Name="SysStatus" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="4,8,0,0"/>
             <!-- a size or device whose model is not downloaded: asked here instead of a silent fallback (SwitchStt) -->
             <StackPanel x:Name="SttAsk" Visibility="Collapsed" Margin="4,10,0,0">
               <TextBlock x:Name="SttAskText" FontSize="12" TextWrapping="Wrap"/>
               <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                <Button x:Name="SttAskGet" Content="Скачать и переключить" Style="{StaticResource Flat}" Height="30" FontSize="12" Padding="14,0"/>
-                <Button x:Name="SttAskCancel" Content="Отмена" Style="{StaticResource Flat}" Height="30" FontSize="12" Padding="14,0" Margin="8,0,0,0"/>
+                <Button x:Name="SttAskGet" Content="{DynamicResource Str_SttAskGet}" Style="{StaticResource Flat}" Height="30" FontSize="12" Padding="14,0"/>
+                <Button x:Name="SttAskCancel" Content="{DynamicResource Str_Cancel}" Style="{StaticResource Flat}" Height="30" FontSize="12" Padding="14,0" Margin="8,0,0,0"/>
               </StackPanel>
             </StackPanel>
             <StackPanel Orientation="Horizontal" Margin="4,14,0,6">
-              <TextBlock Text="ЯЗЫК" Style="{StaticResource Label}" Margin="0"/>
-              <local:HelpTip Text="Язык распознавания и ответов. «Авто» определяет язык каждой фразы, на коротких фразах иногда ошибается."/>
+              <TextBlock Text="{DynamicResource Str_SecLang}" Style="{StaticResource Label}" Margin="0"/>
+              <local:HelpTip Text="{DynamicResource Str_LangTip}"/>
             </StackPanel>
             <Border Style="{StaticResource SegBox}">
               <UniformGrid Rows="1">
                 <RadioButton x:Name="LangRu" Content="Русский" GroupName="lang" Style="{StaticResource Seg}"/>
                 <RadioButton x:Name="LangEn" Content="English" GroupName="lang" Style="{StaticResource Seg}"/>
-                <RadioButton x:Name="LangAuto" Content="Авто" GroupName="lang" Style="{StaticResource Seg}"/>
+                <RadioButton x:Name="LangAuto" Content="{DynamicResource Str_Auto}" GroupName="lang" Style="{StaticResource Seg}"/>
+              </UniformGrid>
+            </Border>
+            <StackPanel Orientation="Horizontal" Margin="4,14,0,6">
+              <TextBlock Text="{DynamicResource Str_SecUiLang}" Style="{StaticResource Label}" Margin="0"/>
+              <local:HelpTip Text="{DynamicResource Str_UiLangTip}"/>
+            </StackPanel>
+            <Border Style="{StaticResource SegBox}">
+              <UniformGrid Rows="1">
+                <RadioButton x:Name="UiLangAuto" Content="{DynamicResource Str_Auto}" GroupName="uilang" Style="{StaticResource Seg}"/>
+                <RadioButton x:Name="UiLangRu" Content="Русский" GroupName="uilang" Style="{StaticResource Seg}"/>
+                <RadioButton x:Name="UiLangEn" Content="English" GroupName="uilang" Style="{StaticResource Seg}"/>
               </UniformGrid>
             </Border>
             <TextBlock Margin="4,16,0,0" Foreground="{DynamicResource Sub}" FontSize="12">
-              <Run Text="Выбор микрофона и проверка записи: на вкладке "/><Hyperlink x:Name="ToVoiceLink"
-                Foreground="{DynamicResource Accent}"><Run Text="«Звук и голос»"/></Hyperlink><Run Text="."/>
+              <Run Text="{DynamicResource Str_ToVoice1}"/><Hyperlink x:Name="ToVoiceLink"
+                Foreground="{DynamicResource Accent}"><Run Text="{DynamicResource Str_ToVoiceLink}"/></Hyperlink><Run Text="."/>
             </TextBlock>
           </StackPanel>
           <StackPanel Grid.Column="2">
             <StackPanel Orientation="Horizontal" Margin="4,14,0,6">
-              <TextBlock Text="СКАЧАННЫЕ МОДЕЛИ" Style="{StaticResource Label}" Margin="0"/>
-              <local:HelpTip Text="Модели можно скачать и удалить. Ту, что сейчас распознаёт речь, удалить нельзя: сначала выберите другую. Gemma скачивается на вкладке «Помощник»."/>
+              <TextBlock Text="{DynamicResource Str_SecDlModels}" Style="{StaticResource Label}" Margin="0"/>
+              <local:HelpTip Text="{DynamicResource Str_DlModelsTip}"/>
             </StackPanel>
             <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,4">
               <StackPanel x:Name="ModelRows"/>
@@ -573,50 +587,50 @@
           <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="24"/><ColumnDefinition/></Grid.ColumnDefinitions>
           <StackPanel>
             <StackPanel Orientation="Horizontal" Margin="4,14,0,6">
-              <TextBlock Text="ПАПКИ С ПРОГРАММАМИ" Style="{StaticResource Label}" Margin="0"/>
-              <local:HelpTip Text="«Открой …» знает программы из меню «Пуск». Добавьте папку с портативными программами или играми, и помощник найдёт их по имени."/>
+              <TextBlock Text="{DynamicResource Str_SecFolders}" Style="{StaticResource Label}" Margin="0"/>
+              <local:HelpTip Text="{DynamicResource Str_FoldersTip}"/>
             </StackPanel>
             <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,4">
               <StackPanel x:Name="AppFolderRows"/>
             </Border>
-            <Button x:Name="AddAppFolderBtn" Content="Добавить папку" Style="{StaticResource Flat}" Margin="0,8,0,0"/>
+            <Button x:Name="AddAppFolderBtn" Content="{DynamicResource Str_AddFolder}" Style="{StaticResource Flat}" Margin="0,8,0,0"/>
             <TextBlock x:Name="AppFoldersStatus" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="4,8,0,0"/>
-            <TextBlock Text="ГОРОД ДЛЯ ПОГОДЫ" Style="{StaticResource Label}" ToolTip="Для ответов о погоде. Хранится только на этом ПК, можно сказать и голосом: «мой город Москва»"/>
+            <TextBlock Text="{DynamicResource Str_SecCity}" Style="{StaticResource Label}" ToolTip="{DynamicResource Str_CityTip}"/>
             <Grid>
               <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="10"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <TextBox x:Name="CityBox" Style="{StaticResource Field}"/>
-              <Button x:Name="CityBtn" Grid.Column="2" Content="Сохранить" Style="{StaticResource Flat}" Background="{DynamicResource Accent}" Foreground="White"/>
+              <Button x:Name="CityBtn" Grid.Column="2" Content="{DynamicResource Str_SaveBtn}" Style="{StaticResource Flat}" Background="{DynamicResource Accent}" Foreground="White"/>
             </Grid>
             <TextBlock x:Name="CityNow" Foreground="{DynamicResource Sub}" FontSize="12" Margin="4,6,0,0" TextWrapping="Wrap"/>
           </StackPanel>
           <StackPanel Grid.Column="2">
-            <TextBlock Text="ДАННЫЕ" Style="{StaticResource Label}" ToolTip="Экспорт сохраняет настройки, имя, команды и плагины в zip на рабочий стол, без токенов и ключей"/>
+            <TextBlock Text="{DynamicResource Str_SecData}" Style="{StaticResource Label}" ToolTip="{DynamicResource Str_DataTip}"/>
             <Grid>
               <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
-              <Button x:Name="ExportBtn" Content="Экспорт настроек" Style="{StaticResource Flat}"/>
-              <Button x:Name="ImportBtn" Grid.Column="2" Content="Импорт" Style="{StaticResource Flat}"/>
+              <Button x:Name="ExportBtn" Content="{DynamicResource Str_Export}" Style="{StaticResource Flat}"/>
+              <Button x:Name="ImportBtn" Grid.Column="2" Content="{DynamicResource Str_Import}" Style="{StaticResource Flat}"/>
             </Grid>
-            <Button x:Name="DiagBtn" Content="Собрать отчёт для диагностики" Style="{StaticResource Flat}" Margin="0,8,0,0"
-                    ToolTip="Журналы, настройки и сведения о железе в zip на рабочий стол, без токенов и ключей"/>
+            <Button x:Name="DiagBtn" Content="{DynamicResource Str_Diag}" Style="{StaticResource Flat}" Margin="0,8,0,0"
+                    ToolTip="{DynamicResource Str_DiagTip}"/>
             <TextBlock x:Name="MoreStatus" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="4,8,0,0"/>
             <StackPanel Orientation="Horizontal" Margin="4,14,0,6">
-              <TextBlock Text="О ПРОГРАММЕ" Style="{StaticResource Label}" Margin="0"/>
-              <local:HelpTip Text="Проверяет последний выпуск на GitHub. Новую версию запустите поверх старой, настройки и модели сохранятся. Без вас SaySo ничего не скачивает."/>
+              <TextBlock Text="{DynamicResource Str_SecAbout}" Style="{StaticResource Label}" Margin="0"/>
+              <local:HelpTip Text="{DynamicResource Str_AboutTip}"/>
             </StackPanel>
             <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,10">
               <StackPanel>
                 <TextBlock x:Name="VersionText" FontWeight="SemiBold"/>
-                <TextBlock Text="Голосовой помощник и диктовка для Windows. Открытый код, лицензия MIT." Foreground="{DynamicResource Sub}"
+                <TextBlock Text="{DynamicResource Str_AboutDesc}" Foreground="{DynamicResource Sub}"
                            FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"/>
               </StackPanel>
             </Border>
-            <Button x:Name="UpdateBtn" Content="Проверить обновления" Style="{StaticResource Flat}" Margin="0,8,0,0"/>
-            <Button x:Name="UpdateGetBtn" Content="Скачать новую версию" Style="{StaticResource Flat}" Margin="0,8,0,0"
+            <Button x:Name="UpdateBtn" Content="{DynamicResource Str_CheckUpdate}" Style="{StaticResource Flat}" Margin="0,8,0,0"/>
+            <Button x:Name="UpdateGetBtn" Content="{DynamicResource Str_GetUpdate}" Style="{StaticResource Flat}" Margin="0,8,0,0"
                     Background="{DynamicResource Accent}" Foreground="White" Visibility="Collapsed"/>
             <TextBlock x:Name="UpdateStatus" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="4,8,0,0"/>
             <UniformGrid Rows="1" Margin="0,8,-8,0">
-              <Button x:Name="RepoBtn" Content="Страница на GitHub" Style="{StaticResource Flat}" Margin="0,0,8,0"/>
-              <Button x:Name="GuideBtn" Content="Инструкция" Style="{StaticResource Flat}" Margin="0,0,8,0"/>
+              <Button x:Name="RepoBtn" Content="{DynamicResource Str_RepoBtn}" Style="{StaticResource Flat}" Margin="0,0,8,0"/>
+              <Button x:Name="GuideBtn" Content="{DynamicResource Str_GuideBtn}" Style="{StaticResource Flat}" Margin="0,0,8,0"/>
             </UniformGrid>
           </StackPanel>
         </Grid>

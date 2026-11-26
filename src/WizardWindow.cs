@@ -74,36 +74,54 @@ namespace ClawVoice
             _page = Math.Clamp(page, 0, 4);
             _body.Children.Clear();
             _back.Visibility = _page == 0 ? Visibility.Hidden : Visibility.Visible;
-            _next.Content = _page == 4 ? "Готово" : "Дальше";
+            _back.Content = Lang.T("Назад", "Back");
+            _next.Content = _page == 4 ? Lang.T("Готово", "Done") : Lang.T("Дальше", "Next");
             var s = SettingsWindow.Read();
-            string name = (string?)s["assistant_name"] ?? "Сэйсо";
+            string name = (string?)s["assistant_name"] ?? Lang.T("Сэйсо", "SaySo");
             switch (_page)
             {
                 case 0:
-                    _title.Text = "Привет! Это SaySo";
-                    _text.Text = "Голосовой помощник, который работает на этом компьютере: диктовка в любое поле ввода и команды голосом. " +
-                                 "Настроим за минуту.";
-                    _body.Children.Add(Section("ЯЗЫК"));
+                    _title.Text = Lang.T("Привет! Это SaySo", "Hi! This is SaySo");
+                    _text.Text = Lang.T(
+                        "Голосовой помощник, который работает на этом компьютере: диктовка в любое поле ввода и команды голосом. Настроим за минуту.",
+                        "An on-device voice assistant and dictation engine for Windows: dictate into any text field and run voice commands. Takes a minute to set up.");
+                    _body.Children.Add(Section(Lang.T("ЯЗЫК", "LANGUAGE")));
                     var seg = new UniformGrid { Rows = 1 };
-                    foreach (var (title, code) in new[] { ("Русский", "ru"), ("English", "en"), ("Авто", "auto") })
+                    foreach (var (title, code) in new[] { ("Русский", "ru"), ("English", "en"), (Lang.T("Авто", "Auto"), "auto") })
                     {
                         var rb = new RadioButton { Content = title, GroupName = "wlang", Style = S("Seg"),
-                                                   IsChecked = ((string?)s["language"] ?? "ru") == code };
-                        rb.Click += (_, _) => SettingsWindow.Set("language", code);
+                                                   IsChecked = ((string?)s["language"] ?? (Lang.IsRu ? "ru" : "en")) == code };
+                        rb.Click += (_, _) =>
+                        {
+                            SettingsWindow.Set("language", code);
+                            SettingsWindow.Set("ui_language", code);
+                            Lang.Apply(Application.Current.Resources, code);
+                            Show(0);
+                        };
                         seg.Children.Add(rb);
                     }
                     _body.Children.Add(new Border { Style = S("SegBox"), Child = seg });
+                    var langSub = new TextBlock
+                    {
+                        Text = Lang.T("«Авто» следует за языком Windows и распознаёт речь автоматически. В настройках язык интерфейса и речи можно задать отдельно.",
+                                      "Auto follows your Windows UI language and auto-detects speech. Both can be set separately in Settings later."),
+                        TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(4, 10, 0, 0)
+                    };
+                    langSub.SetResourceReference(TextBlock.ForegroundProperty, "Sub");
+                    _body.Children.Add(langSub);
                     break;
                 case 3:
-                    _title.Text = "Микрофон";
-                    _text.Text = "Выберите микрофон и нажмите «Проверить»: скажите любую фразу, и я покажу, что услышала.";
+                    _title.Text = Lang.T("Микрофон", "Microphone");
+                    _text.Text = Lang.T(
+                        "Выберите микрофон и нажмите «Проверить»: скажите любую фразу, и я покажу, что услышала.",
+                        "Pick your microphone and click Test mic: say any phrase and check the recognized text.");
                     var box = new ComboBox { Style = S("Combo") };
                     var heard = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4, 10, 0, 0) };
-                    var test = new Button { Content = "Проверить", Style = S("Flat"), Margin = new Thickness(0, 10, 0, 0) };
-                    _body.Children.Add(Section("МИКРОФОН")); _body.Children.Add(box); _body.Children.Add(test); _body.Children.Add(heard);
+                    var test = new Button { Content = Lang.T("Проверить", "Test mic"), Style = S("Flat"), Margin = new Thickness(0, 10, 0, 0) };
+                    _body.Children.Add(Section(Lang.T("МИКРОФОН", "MICROPHONE"))); _body.Children.Add(box); _body.Children.Add(test); _body.Children.Add(heard);
                     Task.Run(() => Stack.Cli("mics")).ContinueWith(t => Dispatcher.Invoke(() =>
                     {
-                        var list = new List<string> { "Микрофон по умолчанию" };
+                        var list = new List<string> { Lang.T("Микрофон по умолчанию", "Default microphone") };
                         if (t.Result["devices"] is JsonArray a) list.AddRange(a.Select(x => (string)x!));
                         box.ItemsSource = list;
                         box.SelectedIndex = Math.Max(0, list.IndexOf((string?)SettingsWindow.Read()["mic_device"] ?? ""));
@@ -111,42 +129,45 @@ namespace ClawVoice
                         {
                             SettingsWindow.Set("mic_device", box.SelectedIndex <= 0 ? "" : (string)box.SelectedItem);
                             ((App)Application.Current).RestartDictationSoon();
-                            heard.Text = "Микрофон сменён, через пару секунд можно проверять";
+                            heard.Text = Lang.T("Микрофон сменён, через пару секунд можно проверять", "Microphone switched, wait a second before testing");
                         };
                     }));
                     test.Click += async (_, _) =>
                     {
                         test.IsEnabled = false;
-                        string r = await Record(4, s => heard.Text = s);
+                        string r = await Record(4, st => heard.Text = st);
                         if (r.StartsWith("!"))  // the first request can meet the mic still opening: one quiet retry
                         {
                             await Task.Delay(1500);
-                            r = await Record(4, s => heard.Text = s);
+                            r = await Record(4, st => heard.Text = st);
                         }
                         test.IsEnabled = true;
-                        heard.Text = r.StartsWith("!") ? "Не получилось: " + r[1..] : r.Length == 0 ? "Ничего не услышала. Проверьте микрофон"
-                                   : $"Услышала: «{r}»";
+                        heard.Text = r.StartsWith("!") ? Lang.T("Не получилось: ", "Failed: ") + r[1..]
+                                   : r.Length == 0 ? Lang.T("Ничего не услышала. Проверьте микрофон", "Nothing heard. Check your microphone")
+                                   : Lang.T($"Услышала: «{r}»", $"Heard: '{r}'");
                     };
                     break;
                 case 1:
-                    _title.Text = "Кнопки";
+                    _title.Text = Lang.T("Кнопки", "Hotkeys");
                     string dict = SettingsWindow.HotkeyText((string?)s["hotkey_dictation"] ?? SettingsWindow.DefaultDictation),
                            cmd = SettingsWindow.HotkeyText((string?)s["hotkey_gemma"] ?? SettingsWindow.DefaultGemma);
                     if (assistant && s["one_button"] is null) { SettingsWindow.Set("one_button", true); s = SettingsWindow.Read(); }  // first run: one key
                     bool one = assistant && (bool?)s["one_button"] == true;
                     _text.Text = !assistant
-                        ? $"Диктовка: держите {dict}, говорите, отпустите: текст вставится у курсора. «Удали» стирает последний кусок. Сочетание меняется в настройках."
+                        ? Lang.T(
+                            $"Диктовка: держите {dict}, говорите, отпустите: текст вставится у курсора. «Удали» стирает последний кусок. Сочетание меняется в настройках.",
+                            $"Dictation: hold {dict}, speak, release to insert text at cursor. Say 'delete' to remove the last segment. Shortcut can be changed in Settings.")
                         : one
-                        ? $"Одна кнопка {dict}. Коротко нажмите и скажите команду, например «громкость сорок». " +
-                          $"Держите, говорите, отпустите: текст вставится у курсора, «удали» стирает последний кусок. " +
-                          $"А ещё можно позвать по имени: «{name}, сколько времени?». Сочетание меняется в настройках."
-                        : $"Диктовка: держите {dict}, говорите, отпустите: текст вставится у курсора, «удали» стирает последний кусок. " +
-                          $"Команда: нажмите {cmd} и скажите, например, «громкость сорок». " +
-                          $"А ещё можно позвать по имени: «{name}, сколько времени?». Сочетания меняются в настройках.";
+                        ? Lang.T(
+                            $"Одна кнопка {dict}. Коротко нажмите и скажите команду, например «громкость сорок». Держите, говорите, отпустите: текст вставится у курсора, «удали» стирает последний кусок. А ещё можно позвать по имени: «{name}, сколько времени?».",
+                            $"Single key {dict}. Tap it and say a command such as 'volume forty'. Hold and speak to dictate text at cursor (say 'delete' to remove the last part). Or call by wake word: '{name}, what time is it?'.")
+                        : Lang.T(
+                            $"Диктовка: держите {dict}, говорите, отпустите: текст вставится у курсора, «удали» стирает последний кусок. Команда: нажмите {cmd} и скажите, например, «громкость сорок». А ещё можно позвать по имени: «{name}, сколько времени?».",
+                            $"Dictation: hold {dict}, speak, release to dictate at cursor. Command: press {cmd} and say e.g. 'volume forty'. Or call by name: '{name}, what time is it?'.");
                     if (assistant)
                     {
                         var keys = new UniformGrid { Rows = 1 };
-                        foreach (var (title, val) in new[] { ("Одна кнопка", true), ("Две кнопки", false) })
+                        foreach (var (title, val) in new[] { (Lang.T("Одна кнопка", "One key"), true), (Lang.T("Две кнопки", "Two keys"), false) })
                         {
                             var rb = new RadioButton { Content = title, GroupName = "wkeys", Style = S("Seg"), IsChecked = one == val };
                             rb.Click += (_, _) => { SettingsWindow.Set("one_button", val); Show(1); };
@@ -157,9 +178,10 @@ namespace ClawVoice
                     _body.Children.Add(new ClawButtonsPanel(wizard: true));  // MSI Claw with ClawTweaks: one press sets M1 (and M2)
                     break;
                 case 2:
-                    _title.Text = "Языковая модель (необязательно)";
-                    _text.Text = "Без модели работают все команды, диктовка и ответы из интернета. Модель нужна для свободного разговора " +
-                                 "и сложных просьб.";
+                    _title.Text = Lang.T("Языковая модель (необязательно)", "Language Model (optional)");
+                    _text.Text = Lang.T(
+                        "Без модели работают все команды, диктовка и ответы из интернета. Модель нужна для свободного разговора и сложных просьб.",
+                        "All built-in commands, dictation and web lookups work without a language model. A model adds free conversation and complex requests.");
                     // Gemini (free key) for everyone; Gemma only where there is an NPU (on a CPU it makes no sense)
                     bool npu = (bool?)_hw["npu"] == true;
                     bool gemma = (bool?)Stack.Cli("models")["gemma"] == true;
@@ -169,12 +191,13 @@ namespace ClawVoice
                     var note = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(4, 8, 0, 0) };
                     note.SetResourceReference(TextBlock.ForegroundProperty, "Sub");
                     void Note(string code) => note.Text = code == "cloud"
-                        ? "Бесплатный ключ Gemini: нажмите «Получить ключ», войдите в Google-аккаунт, нажмите «Create API key» и вставьте ключ сюда."
-                        : code == "npu" ? (gemma ? "Gemma уже скачана и будет работать на этом компьютере, без интернета."
-                                                 : "Gemma скачивается потом в настройках, вкладка «Помощник». Нужен бесплатный аккаунт Hugging Face.")
-                        : "Модель можно подключить позже на вкладке «Помощник».";
-                    var options = new List<(string, string)> { ("Без модели", "none"), ("Gemini, бесплатно", "cloud") };
-                    options.Add(("Локально", "npu"));
+                        ? Lang.T("Бесплатный ключ Gemini: нажмите «Получить ключ», войдите в Google-аккаунт, нажмите «Create API key» и вставьте ключ сюда.",
+                                 "Free Gemini API key: click Get key, sign in with Google, click Create API key, and paste it below.")
+                        : code == "npu" ? (gemma ? Lang.T("Gemma уже скачана и будет работать на этом компьютере, без интернета.", "Gemma is already downloaded and runs locally offline.")
+                                                 : Lang.T("Gemma скачивается потом в настройках, вкладка «Помощник». Нужен бесплатный аккаунт Hugging Face.", "Download Gemma later in Settings > Assistant. Requires a free Hugging Face account."))
+                        : Lang.T("Модель можно подключить позже на вкладке «Помощник».", "You can connect a model later on the Assistant tab.");
+                    var options = new List<(string, string)> { (Lang.T("Без модели", "No model"), "none"), (Lang.T("Gemini, бесплатно", "Gemini (free)"), "cloud") };
+                    options.Add((Lang.T("Локально", "Local"), "npu"));
                     foreach (var (title, code) in options)
                     {
                         var rb = new RadioButton { Content = title, GroupName = "wprov", Style = S("Seg"), IsChecked = prov == code };
@@ -191,27 +214,29 @@ namespace ClawVoice
                         };
                         mseg.Children.Add(rb);
                     }
-                    _body.Children.Add(Section("МОДЕЛЬ"));
+                    _body.Children.Add(Section(Lang.T("МОДЕЛЬ", "MODEL")));
                     _body.Children.Add(new Border { Style = S("SegBox"), Child = mseg });
                     var key = new PasswordBox { Style = S("Secret") };
                     var keyRow = new Grid { Margin = new Thickness(0, 8, 0, 0) };
                     keyRow.ColumnDefinitions.Add(new ColumnDefinition());
                     keyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
                     keyRow.ColumnDefinitions.Add(new ColumnDefinition());
-                    var getKey = new Button { Content = "Получить ключ", Style = S("Flat") };
+                    var getKey = new Button { Content = Lang.T("Получить ключ", "Get key"), Style = S("Flat") };
                     getKey.Click += (_, _) => Stack.Open("https://aistudio.google.com/apikey");
-                    var saveKey = new Button { Content = "Сохранить ключ", Style = S("Flat") };
+                    var saveKey = new Button { Content = Lang.T("Сохранить ключ", "Save key"), Style = S("Flat") };
                     saveKey.Click += (_, _) =>
                     {
                         if (key.Password.Trim().Length == 0) return;
                         var r = Stack.Cli("secret llm_api_key", key.Password.Trim());
                         key.Password = "";
-                        note.Text = r["error"] is { } err ? "Ключ не сохранён: " + err : "Ключ сохранён. Можно говорить «давай поговорим».";
+                        note.Text = r["error"] is { } err
+                            ? Lang.T("Ключ не сохранён: ", "Failed to save key: ") + err
+                            : Lang.T("Ключ сохранён. Можно говорить «давай поговорим».", "Key saved. You can say 'let's talk'.");
                     };
                     Grid.SetColumn(saveKey, 2);
                     keyRow.Children.Add(getKey);
                     keyRow.Children.Add(saveKey);
-                    keyPanel.Children.Add(Section("КЛЮЧ GEMINI (ХРАНИТСЯ ЗАШИФРОВАННЫМ)"));
+                    keyPanel.Children.Add(Section(Lang.T("КЛЮЧ GEMINI (ХРАНИТСЯ ЗАШИФРОВАННЫМ)", "GEMINI API KEY (ENCRYPTED)")));
                     keyPanel.Children.Add(key);
                     keyPanel.Children.Add(keyRow);
                     _body.Children.Add(keyPanel);
@@ -219,18 +244,20 @@ namespace ClawVoice
                     _body.Children.Add(note);
                     break;
                 case 4 when !assistant:
-                    _title.Text = "Готово";
-                    _text.Text = $"Откройте любое поле ввода, держите {SettingsWindow.HotkeyText((string?)s["hotkey_dictation"] ?? SettingsWindow.DefaultDictation)} и говорите. " +
-                                 "Голосовые команды и помощника можно включить потом в настройках.";
+                    _title.Text = Lang.T("Готово", "All set");
+                    _text.Text = Lang.T(
+                        $"Откройте любое поле ввода, держите {SettingsWindow.HotkeyText((string?)s["hotkey_dictation"] ?? SettingsWindow.DefaultDictation)} и говорите. Голосовые команды и помощника можно включить потом в настройках.",
+                        $"Focus any text field, hold {SettingsWindow.HotkeyText((string?)s["hotkey_dictation"] ?? SettingsWindow.DefaultDictation)} and speak. Voice commands and assistant can be enabled later in Settings.");
                     break;
                 case 4:
-                    _title.Text = "Готово";
+                    _title.Text = Lang.T("Готово", "All set");
                     string tap = (bool?)s["one_button"] == true
-                        ? "коротко нажмите " + SettingsWindow.HotkeyText((string?)s["hotkey_dictation"] ?? SettingsWindow.DefaultDictation)
-                        : "нажмите " + SettingsWindow.HotkeyText((string?)s["hotkey_gemma"] ?? SettingsWindow.DefaultGemma);
-                    _text.Text = $"Попробуйте: «{name}, сколько времени?» или {tap} и скажите " +
-                                 "«что ты умеешь». Чтобы я лучше узнавала имя по вашему голосу, пройдите короткую тренировку.";
-                    var train = new Button { Content = "Тренировать имя", Style = S("Flat") };
+                        ? Lang.T("коротко нажмите ", "tap ") + SettingsWindow.HotkeyText((string?)s["hotkey_dictation"] ?? SettingsWindow.DefaultDictation)
+                        : Lang.T("нажмите ", "press ") + SettingsWindow.HotkeyText((string?)s["hotkey_gemma"] ?? SettingsWindow.DefaultGemma);
+                    _text.Text = Lang.T(
+                        $"Попробуйте: «{name}, сколько времени?» или {tap} и скажите «что ты умеешь». Чтобы я лучше узнавала имя по вашему голосу, пройдите короткую тренировку.",
+                        $"Try saying '{name}, what time is it?' or {tap} and say 'what can you do'. Run a quick wake-word training below to improve recognition.");
+                    var train = new Button { Content = Lang.T("Тренировать имя", "Train wake word"), Style = S("Flat") };
                     train.Click += (_, _) => ((App)Application.Current).ShowTrainer();
                     _body.Children.Add(train);
                     break;
@@ -256,11 +283,12 @@ namespace ClawVoice
                     var pong = udp.ReceiveAsync();
                     if (await Task.WhenAny(pong, Task.Delay(3000)) != pong) throw new SocketException((int)SocketError.ConnectionReset);
                     _ = pong.Result;  // surfaces a "connection reset" (nobody listens yet) as the exception below
-                    status("Говорите…");
+                    status(Lang.T("Говорите…", "Speak..."));
                     byte[] req = Encoding.UTF8.GetBytes($"{{\"cmd\":\"record\",\"sec\":{sec}}}");
                     await udp.SendAsync(req, req.Length, new IPEndPoint(IPAddress.Loopback, 47323));
                     var recv = udp.ReceiveAsync();
-                    if (await Task.WhenAny(recv, Task.Delay(sec * 1000 + 15000)) != recv) return "!диктовка ещё запускается, попробуйте через минуту";
+                    if (await Task.WhenAny(recv, Task.Delay(sec * 1000 + 15000)) != recv)
+                        return "!" + Lang.T("диктовка ещё запускается, попробуйте через минуту", "dictation is still starting, try again in a minute");
                     var j = JsonNode.Parse(Encoding.UTF8.GetString(recv.Result.Buffer))!;
                     return j["error"] is { } e ? "!" + e : ((string?)j["text"] ?? "").Trim();
                 }
@@ -268,8 +296,11 @@ namespace ClawVoice
                                           e.InnerException is SocketException { SocketErrorCode: SocketError.ConnectionReset })
                 {
                     if (DateTime.Now > until)
-                        return "!распознавание речи не запустилось. Причина в журнале dictate.log в папке программы";
-                    status($"Распознавание запускается, при первом запуске это до минуты… {(int)(DateTime.Now - until.AddSeconds(-90)).TotalSeconds} с");
+                        return "!" + Lang.T("распознавание речи не запустилось. Причина в журнале dictate.log в папке программы",
+                                            "speech recognition did not start. See dictate.log in the program folder");
+                    status(Lang.T(
+                        $"Распознавание запускается, при первом запуске это до минуты… {(int)(DateTime.Now - until.AddSeconds(-90)).TotalSeconds} с",
+                        $"Starting speech engine (up to a minute on first launch)… {(int)(DateTime.Now - until.AddSeconds(-90)).TotalSeconds} s"));
                     await Task.Delay(2000);
                 }
                 catch (Exception e) { return "!" + e.Message; }
