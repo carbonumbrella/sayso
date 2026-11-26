@@ -2462,13 +2462,13 @@ def fast_route(p):
 INFO_FILLER = r"а|ну|и|скажи|подскажи|скажите|подскажите|пожалуйста|сейчас|сегодня|у|меня|мне|мой|моя|моё|мое|на|в|" \
               r"этом|компьютере|ноутбуке|пк|здесь|тут|узнай|покажи|проверь|ещё|еще|там|же|вот|какой|какая|какое|" \
               r"сколько|уже|осталось|точно|точное|примерно|" \
-              r"what|what's|is|the|my|me|tell|check|show|please|right|now|left|free|much|on|this|pc|computer|system|today"
+              r"what|what's|is|it|it's|the|my|me|tell|check|show|please|right|now|left|free|much|on|this|pc|computer|system|today"
 INFO_OWN = {
     "time": r"времени|время|который|час|time|clock",
     "date": r"число|дата|день|недели|числа|date|day",
     "battery": r"заряд\w*|батаре\w*|аккумулятор\w*|процент\w*|уровень|battery|charge|level|percent",
     "disk": r"мест\w*|диск\w*|свобод\w*|гигабайт\w*|занят\w*|disk|drive|space|storage",
-    "memory": r"оперативн\w*|памят\w*|свобод\w*|занят\w*|гигабайт\w*|memory|ram",
+    "memory": r"оперативн\w*|памят\w*|свобод\w*|занят\w*|гигабайт\w*|memory|ram|usage|used",
     "cpu": r"загрузк\w*|процессор\w*|загруж\w*|нагрузк\w*|cpu|load|usage|processor",
     "ip": r"ip|айпи|ай|пи|адрес\w*|address",
     "network": r"сеть|сети|wi-?fi|wifi|вай|фай|вайфай|подключ\w*|интернет\w*|к|ли|network|name|connected",
@@ -2493,6 +2493,8 @@ def internet_question(p):
     m = (re.match(r"^(?:а\s+)?(?:что такое|кто такой|кто такая|кто такие|что значит|что означает|"
                   r"расскажи (?:мне )?(?:про|о|об))\s+(.+)$", p)
          or re.match(r"^(?:what is|what's|who is|who's|tell me about|define)\s+(?:a |an |the )?(.+)$", p))
+    if m and re.search(r"^(?:who is|who's)\s+(?:the\s+)?(?:current\s+|present\s+)?(?:president|prime minister|chancellor|king|queen|mayor|governor|ceo|leader)\b", p):
+        m = None
     if not m:
         m = (re.match(r"^(?:найди|поищи|загугли|погугли|узнай)\w*\s+(?:в\s+интернете\s+)?(?:(?:информацию|инфу|что-нибудь)\s+)?"
                       r"(?:(?:о|об|про)\s+)?(.+)$", p)
