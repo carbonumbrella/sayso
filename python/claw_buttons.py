@@ -58,14 +58,14 @@ def hid_label(keys):
 
 
 def claw_mapping_label(raw):
-    """What a back button does now, in words: 'Ctrl+Alt+Win+W', 'не назначена' or 'другое действие'."""
+    """What a back button does now, in words: 'Ctrl+Alt+Win+W', 'not set' or 'other action'."""
     try:
         m = json.loads(raw or "{}")
     except ValueError:
-        return "другое действие"
+        return voice_settings.T("другое действие", "other action")
     if m.get("Type") == 1 and m.get("KeyboardKeys"):
         return hid_label(m["KeyboardKeys"])
-    return "не назначена" if not m.get("Type") else "другое действие"
+    return voice_settings.T("не назначена", "not set") if not m.get("Type") else voice_settings.T("другое действие", "other action")
 
 
 FN = {"M1": CLAW_M1, "M2": CLAW_M2}
@@ -109,7 +109,7 @@ def state():
     return {"installed": True, "reachable": True, "want": want_, "now": now,
             "same": all(same(b) for b in raw), "one_button": "M2" not in want_,
             # "free": nothing else is on them, writing loses nothing; otherwise the UI asks first
-            "free": all(now[b] == "не назначена" or same(b) for b in raw),
+            "free": all(_blank(raw[b]) or same(b) for b in raw),
             "fw_keyboard": (c.get(CLAW_FW_KEYBOARD) or "").strip().lower() == "true",
             "game": c.running_game().get("name", "")}
 
@@ -119,15 +119,18 @@ def write():
     a game runs: ClawTweaks saves into the current profile, and during a game that is the game's own one."""
     st = state()
     if not st.get("reachable"):
-        return {"error": "ClawTweaks не отвечает: откройте его один раз и повторите"}
+        return {"error": voice_settings.T("ClawTweaks не отвечает: откройте его один раз и повторите",
+                                          "ClawTweaks is not responding: open it once and try again")}
     if st["game"]:
-        return {"error": f"Сейчас запущена игра ({st['game']}): закройте её, иначе кнопки попадут в её профиль"}
+        return {"error": voice_settings.T(f"Сейчас запущена игра ({st['game']}): закройте её, иначе кнопки попадут в её профиль",
+                                          f"A game is running ({st['game']}): close it so the shortcut is saved globally")}
     import _claw_ipc as c
     for button in st["want"]:
         fn = FN[button]
         keys = hid_keys(st["want"][button])
         if not keys:
-            return {"error": f"{st['want'][button]}: эту комбинацию нельзя назначить на кнопку"}
+            return {"error": voice_settings.T(f"{st['want'][button]}: эту комбинацию нельзя назначить на кнопку",
+                                              f"{st['want'][button]}: this shortcut cannot be mapped to a button")}
         c.set_(fn, mapping(keys))
         time.sleep(0.3)
     if not st["fw_keyboard"]:

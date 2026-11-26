@@ -13,7 +13,8 @@ def configured():
 def _call(method, data=None, files=None, token=None, timeout=30):
     token = token or voice_settings.secret("telegram_token")
     if not token:
-        raise RuntimeError("Телеграм не настроен: нужен токен бота в настройках")
+        raise RuntimeError(voice_settings.T("Телеграм не настроен: нужен токен бота в настройках",
+                                           "Telegram is not configured: enter your bot token in Settings"))
     url = API.format(token=token, method=method)
     if files:
         boundary = uuid.uuid4().hex
@@ -39,20 +40,26 @@ def _call(method, data=None, files=None, token=None, timeout=30):
         except Exception:
             desc = ""
         if e.code == 401:
-            raise RuntimeError("токен не подошёл: скопируй его у @BotFather ещё раз")
+            raise RuntimeError(voice_settings.T("токен не подошёл: скопируй его у @BotFather ещё раз",
+                                               "invalid token: copy it from @BotFather again"))
         if e.code == 409:
-            raise RuntimeError("этого бота уже читает другая программа (webhook или второй SaySo): отключи её")
+            raise RuntimeError(voice_settings.T("этого бота уже читает другая программа (webhook или второй SaySo): отключи её",
+                                               "another program or webhook is polling this bot: stop it first"))
         if "chat not found" in desc or "chat_id is empty" in desc:
-            raise RuntimeError("бот не знает чат: нужно написать ему /start и нажать «Привязать»")
-        raise RuntimeError(f"Телеграм ответил ошибкой {e.code}: {desc or e.reason}")
+            raise RuntimeError(voice_settings.T("бот не знает чат: нужно написать ему /start и нажать «Привязать»",
+                                               "bot has no linked chat: send /start to it and click Link"))
+        raise RuntimeError(voice_settings.T(f"Телеграм ответил ошибкой {e.code}: {desc or e.reason}",
+                                           f"Telegram error {e.code}: {desc or e.reason}"))
     if not res.get("ok"):
-        raise RuntimeError(f"Телеграм: {res.get('description', res)}")
+        raise RuntimeError(voice_settings.T(f"Телеграм: {res.get('description', res)}",
+                                           f"Telegram: {res.get('description', res)}"))
     return res["result"]
 
 
 def send_message(text):
     if not voice_settings.get("telegram_chat_id"):
-        raise RuntimeError("бот ещё не привязан: нужно написать ему /start и нажать «Привязать»")
+        raise RuntimeError(voice_settings.T("бот ещё не привязан: нужно написать ему /start и нажать «Привязать»",
+                                           "bot is not linked yet: send /start to it and click Link"))
     _call("sendMessage", {"chat_id": voice_settings.get("telegram_chat_id"), "text": text[:4000]})
 
 

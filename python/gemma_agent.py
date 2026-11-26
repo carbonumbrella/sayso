@@ -130,7 +130,21 @@ def overlay_running():
 
 def assistant_title():
     """The card's caption: the assistant's current name, it can change at any time in the settings."""
-    return voice_settings.get("assistant_name") or "Сэйсо"
+    return voice_settings.get("assistant_name") or voice_settings.T("Сэйсо", "SaySo")
+
+
+def _reply_ru(text=""):
+    """Target reply language ('ru' True / 'en' False) matching speech language or detected utterance script."""
+    lang = str(voice_settings.get("language") or "ru").lower()
+    if lang in ("ru", "en"):
+        return lang == "ru"
+    if text:
+        return bool(re.search(r"[а-яё]", text, re.I))
+    return voice_settings.ui_lang() == "ru"
+
+
+def _ru(text=""):
+    return _reply_ru(text or CTX.get("q", ""))
 
 
 def overlay(kind, text="", title=None, ms=0):
@@ -145,7 +159,8 @@ def overlay(kind, text="", title=None, ms=0):
 def notify(text, title=None, kind=None, ms=0):
     title = title or assistant_title()
     # own overlay first: Windows toasts queue, animate slowly and are hidden by Do Not Disturb / in games
-    if overlay(kind or ("error" if "ошибка" in title else "ok"), text, title, ms):
+    is_err = "ошибка" in title.lower() or "error" in title.lower()
+    if overlay(kind or ("error" if is_err else "ok"), text, title, ms):
         return
     threading.Thread(target=_ps_out, args=(f"Show-Toast {_q(title)} {_q(text)}",), daemon=True).start()
 
@@ -165,11 +180,16 @@ def one_speaker():
 
 
 def _voice_setup(text):
+    is_ru_text = bool(re.search(r"[а-яё]", text, re.I))
     voice = str(voice_settings.get("tts_voice") or "").replace("'", "")
-    if voice:
+    if voice and is_ru_text:
         pick = f"try {{ $tts.SelectVoice('{voice}') }} catch {{}}; "
-    else:  # no voice chosen: one that speaks the reply's language (Russian text, English text)
-        culture = "ru" if re.search(r"[а-яё]", text, re.I) else "en"
+    elif voice and not is_ru_text:
+        pick = (f"$sel = $tts.GetInstalledVoices() | ? {{ $_.VoiceInfo.Name -eq '{voice}' -and $_.VoiceInfo.Culture.Name -like 'en-*' }}; "
+                "$v = if ($sel) { $sel | Select-Object -First 1 } else { $tts.GetInstalledVoices() | ? { $_.VoiceInfo.Culture.Name -like 'en-*' } | Select-Object -First 1 }; "
+                "if ($v) { $tts.SelectVoice($v.VoiceInfo.Name) }; ")
+    else:  # no voice chosen: one that speaks the reply's language
+        culture = "ru" if is_ru_text else "en"
         pick = (f"$v = $tts.GetInstalledVoices() | ? {{ $_.VoiceInfo.Culture.Name -like '{culture}-*' }} | "
                 f"Select-Object -First 1; if ($v) {{ $tts.SelectVoice($v.VoiceInfo.Name) }}; ")
     rate = max(-10, min(10, int(voice_settings.get("tts_rate"))))
@@ -243,8 +263,11 @@ def ensure_tts(wait=False):
     return False
 
 
-def use_silero():
-    # the cheap checks first: a refused localhost connection takes ~2 s on Windows
+def use_silero(text=""):
+    # the cheap checks first: a refused localhost connection takes ~2 s on Windows.
+    # Silero v5_ru is Russian-only: bypass it for English-only text so SAPI speaks cleanly.
+    if text and not re.search(r"[а-яё]", text, re.I):
+        return False
     return (voice_settings.get("tts_engine") == "silero" and voice_settings.voice_loaded_wanted() and on_ac()
             and silero_ready())
 
@@ -265,36 +288,42 @@ def _silero_wav(text):
         return None
 
 
-def voice_model(on):
+def voice_model(on, ru=None):
     """'загрузи / выгрузи голосовую модель': the Silero voice in memory and in use, or the Windows voice and the
     memory freed."""
+    ru = _ru() if ru is None else ru
     if on and not voice_settings.tts_installed():
-        return "Голос Silero не скачан. Скачать его можно в настройках, вкладка «Голос»"
+        return ("Голос Silero не скачан. Скачать его можно в настройках, вкладка «Голос»" if ru
+                else "Silero voice is not downloaded. You can download it in Settings > Sound & Voice")
     with open(voice_settings.VOICE_STATE, "w") as f:
         f.write("on" if on else "off")
     voice_settings.put("tts_engine", "silero" if on else "windows")
     if on:
         threading.Thread(target=ensure_tts, daemon=True).start()
-        return "Загружаю голосовую модель, это до минуты"
+        return "Загружаю голосовую модель, это до минуты" if ru else "Loading neural voice model, up to a minute"
     _tts_seen.update(t=0, ok=False)
     _ps_out("Get-CimInstance Win32_Process -Filter \"Name='pythonw.exe' or Name='python.exe'\" | "
             "? { $_.CommandLine -match 'tts_server' } | % { Stop-Process -Id $_.ProcessId -Force }", timeout=15)
-    return "Голосовая модель выгружена, говорю голосом Windows"
+    return ("Голосовая модель выгружена, говорю голосом Windows" if ru
+            else "Neural voice model unloaded, speaking with Windows voice")
 
 
 def voice_route(p):
+    ru = _ru(p)
     if re.search(r"(?:выгрузи|выключи|отключи|убери)\w*\s+(?:голосов\w+\s+модел\w*|модел\w*\s+голоса|силеро|silero)|"
-                 r"(?:стандартн|обычн|виндовс|windows|майкрософт|microsoft)\w*\s+голос|голос\w*\s+(?:windows|виндовс|майкрософт|microsoft)", p):
-        return voice_model(False), False
+                 r"(?:стандартн|обычн|виндовс|windows|майкрософт|microsoft)\w*\s+голос|голос\w*\s+(?:windows|виндовс|майкрософт|microsoft)|"
+                 r"(?:unload|disable|turn off)\s+(?:the\s+)?(?:voice model|silero|neural voice)|use windows voice", p):
+        return voice_model(False, ru=ru), False
     if re.search(r"(?:загрузи|включи|верни)\w*\s+(?:голосов\w+\s+модел\w*|модел\w*\s+голоса|голос\w*\s+(?:силеро|silero)|"
-                 r"силеро|silero|естественн\w+\s+голос)", p):
-        return voice_model(True), False
+                 r"силеро|silero|естественн\w+\s+голос)|"
+                 r"(?:load|enable|turn on)\s+(?:the\s+)?(?:voice model|silero|neural voice)", p):
+        return voice_model(True, ru=ru), False
     return None
 
 
 def own_playback(text):
     """Played by tts_player (one speaker only, or the Silero voice) instead of SAPI straight to the speakers."""
-    return one_speaker() or use_silero()
+    return one_speaker() or use_silero(text)
 
 
 # ---------------------------------------------------------------- Latin words for the Russian voice
@@ -368,7 +397,7 @@ def _say_one_speaker(text, after=False):
     import tts_player
     text = to_voice(text)  # the whole reply: a part split off it ("Открываю: | AIMP") has no Cyrillic of its own
     setup = _voice_setup(text)
-    silero = use_silero()
+    silero = use_silero(text)
     parts = [s for s in re.split(r"(?<=[.!?…:;])\s+|\n+", text) if s.strip()] or [text]
     gen = None
     for i, part in enumerate(parts):
@@ -498,6 +527,8 @@ def _ending(t):
 
 def robot(text):
     """The spoken confirmation of a command (several for a chain: 'Яркость 30. Мощность 20 ватт')."""
+    if not text or not re.search(r"[а-яё]", text, re.I):
+        return text
     lines = [robot_line(x) for x in re.split(r"(?<=[.!])\s+", text.strip()) if x.strip()]
     done = [i for i, x in enumerate(lines) if re.search(r", установлен\w?\.$", x)]
     for i in done[:-1]:  # a chain says it once, after the last value: not after each
@@ -573,13 +604,15 @@ def report(text, ok=True, vocal=False, command=False):
     if stale():
         log(f"superseded by a newer command, not shown: {text[:80]!r}")
         return
-    text = gendered(text)
+    if re.search(r"[а-яё]", text or "", re.I):
+        text = gendered(text)
     if vocal and ok and CTX.get("q") and not CTX.get("remembered") and not CTX.get("forget"):
         CTX["remembered"] = True  # (one exchange per question)
         dialog_add(CTX["q"], text)
     log(("OK: " if ok else "FAIL: ") + text)
     # an answer meant to be heard stays on the card as long as reading it takes, also when the voice is off
-    notify(text, assistant_title() if ok else f"{assistant_title()}: ошибка", ms=speech_ms(text) if vocal else 0)
+    err_word = "ошибка" if _reply_ru(text) else "error"
+    notify(text, assistant_title() if ok else f"{assistant_title()}: {err_word}", ms=speech_ms(text) if vocal else 0)
     if vocal or text.rstrip().endswith("?"):  # information or a question: a follow-up may come (_finish)
         CTX["follow"] = True
     vocal = vocal and aloud()
@@ -589,10 +622,12 @@ def report(text, ok=True, vocal=False, command=False):
         speak(robot(text))  # ("Молчу" after "стоп" is not a command to confirm: CTX end)
 
 
-def confirm(title, message, detail="", ok="Выполнить", danger=True, timeout=20):
+def confirm(title, message, detail="", ok=None, danger=True, timeout=20):
     """Modern dialog: the ClawVoice tray app (instant, UDP 47331), else confirm.ps1. True only on an explicit Yes."""
-    req = {"title": title, "message": message, "detail": detail, "ok": ok, "cancel": "Отмена", "danger": danger,
-           "timeout": timeout}
+    ok_lbl = ok or voice_settings.T("Выполнить", "Run")
+    cancel_lbl = voice_settings.T("Отмена", "Cancel")
+    req = {"title": title, "message": message, "detail": detail, "ok": ok_lbl, "cancel": cancel_lbl, "danger": danger,
+           "timeout": timeout, "lang": voice_settings.ui_lang()}
     user32.AllowSetForegroundWindow(-1)
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
@@ -607,8 +642,9 @@ def confirm(title, message, detail="", ok="Выполнить", danger=True, tim
         pass  # no tray app (or it did not answer): the PowerShell dialog
     finally:
         s.close()
-    payload = base64.b64encode(json.dumps({"title": title, "message": message, "detail": detail, "ok": ok,
-                                           "cancel": "Отмена", "danger": danger, "timeout": timeout},
+    payload = base64.b64encode(json.dumps({"title": title, "message": message, "detail": detail, "ok": ok_lbl,
+                                           "cancel": cancel_lbl, "danger": danger, "timeout": timeout,
+                                           "lang": voice_settings.ui_lang()},
                                           ensure_ascii=False).encode("utf-8")).decode()
     user32.AllowSetForegroundWindow(-1)
     try:
@@ -634,6 +670,11 @@ NUM_WORDS = {
     "шестьсот": 600, "семьсот": 700, "восемьсот": 800, "девятьсот": 900,
     "тысяча": 1000, "тысячи": 1000, "тысяч": 1000, "тысячу": 1000,
     "миллион": 10**6, "миллиона": 10**6, "миллионов": 10**6,
+    "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
+    "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14,
+    "fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19, "twenty": 20,
+    "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
+    "hundred": 100, "thousand": 1000, "million": 10**6,
 }
 
 
@@ -641,7 +682,9 @@ def words_to_number(tokens):
     total = cur = 0
     for t in tokens:
         v = NUM_WORDS[t]
-        if v in (1000, 10**6):
+        if v == 100:
+            cur = max(cur, 1) * 100
+        elif v in (1000, 10**6):
             total += max(cur, 1) * v
             cur = 0
         else:
@@ -650,29 +693,33 @@ def words_to_number(tokens):
 
 
 def extract_number(text):
-    """First number in the phrase: digits ("25", "2,5") or a run of number words ("двадцать пять")."""
+    """First number in the phrase: digits ("25", "2,5") or a run of number words ("двадцать пять" / "twenty five")."""
     m = re.search(r"\d+(?:[.,]\d+)?", text)
     if m:
         v = float(m.group(0).replace(",", "."))
         return int(v) if v.is_integer() else v
     run = []
-    for tok in re.findall(r"[а-яё]+", text.lower()):
+    for tok in re.findall(r"[а-яёa-z]+", text.lower()):
         if tok in NUM_WORDS:
             run.append(tok)
+        elif tok == "a" and not run:
+            continue
+        elif tok == "and" and run:
+            continue
         elif run:
             break
     return words_to_number(run) if run else None
 
 
 def parse_level(p):
-    """{'level': n} / {'step': +-n} / {} from phrases like 'громкость двадцать пять', 'ярче на 10'."""
-    if re.search(r"\bмаксимум|\bна полную|\bмаксимальн", p):
+    """{'level': n} / {'step': +-n} / {} from phrases like 'громкость 25', 'volume 40', 'louder'."""
+    if re.search(r"\bмаксимум|\bна полную|\bмаксимальн|\bmax(?:imum)?\b|\bfull\b", p):
         return {"level": 100}
-    if re.search(r"\bминимум|\bминимальн", p):
+    if re.search(r"\bминимум|\bминимальн|\bmin(?:imum)?\b", p):
         return {"level": 0}
     n = extract_number(p)
-    up = re.search(r"\b(увелич|прибав|добав|громче|ярче|подним|повыс|поярче|погромче|плюс)", p)
-    down = re.search(r"\b(уменьш|убав|сниз|тише|темнее|опуст|пониз|потише|потемнее|минус)", p)
+    up = re.search(r"\b(увелич|прибав|добав|громче|ярче|подним|повыс|поярче|погромче|плюс|louder|brighter|increase|raise|higher|turn up|volume up|plus)", p)
+    down = re.search(r"\b(уменьш|убав|сниз|тише|темнее|опуст|пониз|потише|потемнее|минус|quieter|darker|dimmer|decrease|reduce|lower|turn down|volume down|minus)", p)
     if up or down:
         step = int(n) if n is not None else 15
         return {"step": step if up else -step}
@@ -682,18 +729,24 @@ def parse_level(p):
 
 
 def eval_math(p):
-    t = re.sub(r"^(сколько\s+будет|посчитай|вычисли|реши|скажи\s+сколько\s+будет)\s*", "", p).strip(" ?!.")
-    m = re.fullmatch(r"(?:квадратный\s+)?корень\s+из\s+(.+)", t)
+    ru = _reply_ru(p)
+    t = re.sub(r"^(сколько\s+будет|посчитай|вычисли|реши|скажи\s+сколько\s+будет|what\s+is|what's|calculate|compute|how\s+much\s+is|evaluate)\s*", "", p).strip(" ?!.")
+    m = re.fullmatch(r"(?:(?:квадратный\s+)?корень\s+из|(?:square\s+)?root\s+of)\s+(.+)", t)
     if m:
         v = extract_number(m.group(1))
         if v is None:
             return None
         r = math.sqrt(v)
-        return str(int(r)) if r.is_integer() else f"{r:.3g}".replace(".", ",")
-    ops = [(r"\s*(?:\+|\bплюс\b|\bприбавить\b)\s*", "+"), (r"\s*(?:\bминус\b|\bотнять\b|\s-\s)\s*", "-"),
-           (r"\s*(?:\*|\bумножить\s+на\b|\bумножить\b|\bна\b|\bх\b|\bx\b)\s*", "*"),
-           (r"\s*(?:/|\bразделить\s+на\b|\bподелить\s+на\b)\s*", "/"),
-           (r"\s*(?:\bв\s+степени\b|\^)\s*", "**"), (r"\s*\bпроцент\w*\s+от\b\s*", "%")]
+        s = str(int(r)) if r.is_integer() else f"{r:.3g}"
+        return s.replace(".", ",") if ru else s
+    ops = [
+        (r"\s*(?:\+|\bплюс\b|\bприбавить\b|\bplus\b|\badded\s+to\b)\s*", "+"),
+        (r"\s*(?:\bминус\b|\bотнять\b|\bminus\b|\bless\b|\s-\s)\s*", "-"),
+        (r"\s*(?:\*|\bумножить\s+на\b|\bумножить\b|\bна\b|\bх\b|\bx\b|\btimes\b|\bmultiplied\s+by\b)\s*", "*"),
+        (r"\s*(?:/|\bразделить\s+на\b|\bподелить\s+на\b|\bdivided\s+by\b|\bover\b)\s*", "/"),
+        (r"\s*(?:\bв\s+степени\b|\bto\s+the\s+power\s+of\b|\^)\s*", "**"),
+        (r"\s*(?:\bпроцент\w*\s+от\b|%\s*of|\bpercent\s+of\b)\s*", "%"),
+    ]
     for pat, op in ops:
         parts = re.split(pat, t, maxsplit=1)
         if len(parts) != 2:
@@ -702,13 +755,13 @@ def eval_math(p):
         if a is None or b is None:
             continue
         if op == "/" and b == 0:
-            return "На ноль делить нельзя"
+            return "На ноль делить нельзя" if ru else "Cannot divide by zero"
         if op == "**" and (abs(b) > 100 or abs(a) > 1e6):
-            return "Слишком большое число"
+            return "Слишком большое число" if ru else "Number is too large"
         r = {"+": a + b, "-": a - b, "*": a * b, "/": a / b if b else 0, "**": a ** b, "%": a * b / 100}[op]
         if isinstance(r, float):
             r = int(r) if r.is_integer() else round(r, 4)
-        return str(r).replace(".", ",")
+        return str(r).replace(".", ",") if ru else str(r)
     return None
 
 
@@ -718,7 +771,7 @@ def _pure_number(s):
     if re.fullmatch(r"-?\d+(?:[.,]\d+)?", s):
         v = float(s.replace(",", "."))
         return int(v) if v.is_integer() else v
-    toks = s.split()
+    toks = [t for t in s.split() if t not in ("and",)]
     if toks and all(t in NUM_WORDS for t in toks):
         return words_to_number(toks)
     return None
@@ -818,8 +871,9 @@ function SaySoRadio($kind) {
 RADIO_NAMES = {"WiFi": "Wi-Fi", "Bluetooth": "Bluetooth"}
 
 
-def radio(kind, on=None):
+def radio(kind, on=None, ru=None):
     """Wi-Fi / Bluetooth on, off, or (on=None) the current state as text."""
+    ru = _ru() if ru is None else ru
     name = RADIO_NAMES[kind]
     if on is None:
         rc, out = _ps_out(_RADIO_PS + f"$r = SaySoRadio '{kind}'; if ($r) {{ \"$($r.State)\" }} else {{ 'none' }}")
@@ -830,26 +884,33 @@ def radio(kind, on=None):
     if rc != 0:
         raise RuntimeError(out[-200:] or "radio failed")
     if out == "none":
-        return f"{name} на этом компьютере не найден"
+        return f"{name} на этом компьютере не найден" if ru else f"{name} adapter not found"
     if on is None:
-        return f"{name} {'включён' if out == 'On' else 'выключен'}"
+        return (f"{name} {'включён' if out == 'On' else 'выключен'}" if ru
+                else f"{name} is {'on' if out == 'On' else 'off'}")
     if out not in ("Allowed", ""):
-        return f"Windows не дала переключить {name}"
-    return f"{name} {'включён' if on else 'выключен'}"
+        return (f"Windows не дала переключить {name}" if ru
+                else f"Windows denied toggling {name}")
+    return (f"{name} {'включён' if on else 'выключен'}" if ru
+            else f"{name} turned {'on' if on else 'off'}")
 
 
-def airplane(on=None):
+def airplane(on=None, ru=None):
+    ru = _ru() if ru is None else ru
     if on is None:
         rc, out = _ps_out(_RADIO_PS + "[SaySoRM]::Airplane()")
         if rc != 0:
             raise RuntimeError(out[-200:])
-        return "Режим полёта включён" if out.strip().endswith("1") else "Режим полёта выключен"
+        return ("Режим полёта включён" if out.strip().endswith("1") else "Режим полёта выключен") if ru \
+            else ("Airplane mode is on" if out.strip().endswith("1") else "Airplane mode is off")
     rc, out = _ps_out(_RADIO_PS + f"[SaySoRM]::SetAirplane(${'true' if on else 'false'})")
     if rc != 0:  # the direct switch failed: the Settings page with the same switch
         log(f"airplane switch failed: {out[-200:]}")
         os.startfile("ms-settings:network-airplanemode")
-        return "Не получилось переключить, открыла параметры режима полёта"
-    return "Режим полёта включён" if on else "Режим полёта выключен"
+        return ("Не получилось переключить, открыла параметры режима полёта" if ru
+                else "Could not toggle directly, opened Airplane mode settings")
+    return ("Режим полёта включён" if on else "Режим полёта выключен") if ru \
+        else ("Airplane mode turned on" if on else "Airplane mode turned off")
 
 
 AIRPLANE = r"режим\w* (?:пол[её]т\w*|самол[её]т\w*)|авиа ?режим\w*|\bairplane\b|\bflight mode\b"
@@ -858,37 +919,39 @@ RADIO_BT = r"блют\w*|bluetooth|блу ?тус"
 
 
 def radio_route(p):
-    """"выключи вайфай", "включи режим полёта", "блютуз включён?". Settings pages stay with the open route."""
-    if re.search(r"настройк|параметр", p):
+    """"выключи вайфай", "turn off wifi", "включи режим полёта", "is bluetooth on?"."""
+    if re.search(r"настройк|параметр|settings", p):
         return None
     what = "air" if re.search(AIRPLANE, p) else "WiFi" if re.search(RADIO_WIFI, p) else \
         "Bluetooth" if re.search(RADIO_BT, p) else None
     if not what:
         return None
-    off = re.search(r"\b(?:выключи|выключай|отключи|отключай|выруби|деактивир|убери)\w*", p)
-    on = re.search(r"\b(?:включи|включай|вруби|активир|задейств|верни)\w*", p)
+    ru = _ru(p)
+    off = re.search(r"\b(?:выключи|выключай|отключи|отключай|выруби|деактивир|убери)\w*|\b(?:turn off|switch off|disable)\b", p)
+    on = re.search(r"\b(?:включи|включай|вруби|активир|задейств|верни)\w*|\b(?:turn on|switch on|enable)\b", p)
     ask = not off and not on
     if ask and what == "air" and re.fullmatch(rf"(?:{AIRPLANE})", p):
-        on, ask = True, False  # a bare "режим полёта" (also in a chain) switches it on, like "тёмный режим"
-    if ask and not re.search(r"включ|выключ|работа|\bли\b|статус|состояни", p):
-        return None  # "вайфай" alone: not clear what to do
+        on, ask = True, False
+    if ask and not re.search(r"включ|выключ|работа|\bли\b|статус|состояни|is |status|state|enabled", p):
+        return None
     state = None if ask else bool(on and not off)
-    msg = airplane(state) if what == "air" else radio(what, state)
+    msg = airplane(state, ru=ru) if what == "air" else radio(what, state, ru=ru)
     return msg, ask
 
 
-def volume(level=None, step=None, mute=None):
+def volume(level=None, step=None, mute=None, ru=None):
+    ru = _ru() if ru is None else ru
     if mute is True:
         _audio("[Aud]::Mute(0,$true)")
-        return "Звук выключен"
+        return "Звук выключен" if ru else "Sound muted"
     if mute is False and level is None and step is None:
         _audio("[Aud]::Mute(0,$false)")
-        return "Звук включён"
+        return "Звук включён" if ru else "Sound unmuted"
     if step is not None:
         level = int(_audio("[Aud]::Get()") or 50) + int(step)
     level = max(0, min(100, int(level if level is not None else 50)))
     _audio(f"[Aud]::Set({level})")
-    return f"Громкость {level} процентов"
+    return f"Громкость {level} процентов" if ru else f"Volume {level} percent"
 
 
 if getattr(_host, "cs", _AUDIO_CS) != _AUDIO_CS and _host.p is not None:  # the audio helper changed: a fresh host
@@ -926,12 +989,14 @@ def duck_off(state):
     _audio(f"[Aud]::UnduckApps({_q(state)}, {DUCK_FACTOR})")
 
 
-def mic(mute=True):
+def mic(mute=True, ru=None):
+    ru = _ru() if ru is None else ru
     _audio(f"[Aud]::Mute(1,${'true' if mute else 'false'})")
-    return "Микрофон отключён" if mute else "Микрофон включён"
+    return ("Микрофон отключён" if mute else "Микрофон включён") if ru else ("Microphone muted" if mute else "Microphone unmuted")
 
 
-def brightness(level=None, step=None):
+def brightness(level=None, step=None, ru=None):
+    ru = _ru() if ru is None else ru
     if step is not None:
         rc, cur = _ps_out("(Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightness).CurrentBrightness")
         level = (int(cur) if rc == 0 and cur.isdigit() else 50) + int(step)
@@ -940,7 +1005,7 @@ def brightness(level=None, step=None):
                       f"-MethodName WmiSetBrightness -Arguments @{{Timeout=[UInt32]1; Brightness=[Byte]{level}}}")
     if rc != 0:
         raise RuntimeError(out[-200:])
-    return f"Яркость {level} процентов"
+    return f"Яркость {level} процентов" if ru else f"Brightness {level} percent"
 
 
 NIGHT_KEY = (r"Software\Microsoft\Windows\CurrentVersion\CloudStore\Store\DefaultAccount\Current"
@@ -948,16 +1013,18 @@ NIGHT_KEY = (r"Software\Microsoft\Windows\CurrentVersion\CloudStore\Store\Defaul
              r"\windows.data.bluelightreduction.bluelightreductionstate")
 
 
-def night_light(on=None):
-    """Night light via its CloudStore blob: bytes 10 00 at offset 23 = active, byte 18 = payload length.
-    Verified on this Claw 2026-10-26 (off and on both applied live)."""
+def night_light(on=None, ru=None):
+    """Night light via its CloudStore blob: bytes 10 00 at offset 23 = active, byte 18 = payload length."""
+    ru = _ru() if ru is None else ru
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, NIGHT_KEY) as k:
         d = bytearray(winreg.QueryValueEx(k, "Data")[0])
     is_on = d[23:25] == b"\x10\x00"
     if on is None:
         on = not is_on
     if on == is_on:
-        return "Ночной свет уже включён" if on else "Ночной свет уже выключен"
+        if ru:
+            return "Ночной свет уже включён" if on else "Ночной свет уже выключен"
+        return "Night light is already on" if on else "Night light is already off"
     if on:
         d = d[:23] + b"\x10\x00" + d[23:]
         d[18] += 2
@@ -970,7 +1037,9 @@ def night_light(on=None):
             break
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, NIGHT_KEY, 0, winreg.KEY_SET_VALUE) as k:
         winreg.SetValueEx(k, "Data", 0, winreg.REG_BINARY, bytes(d))
-    return "Ночной свет включён" if on else "Ночной свет выключен"
+    if ru:
+        return "Ночной свет включён" if on else "Ночной свет выключен"
+    return "Night light turned on" if on else "Night light turned off"
 
 
 def _key(*vks):
@@ -983,22 +1052,23 @@ def _key(*vks):
 BROWSERS = ("chrome", "msedge", "firefox", "opera", "brave", "vivaldi", "explorer")
 
 
-def fullscreen():
-    """'полный экран' (the ClawTweaks widget's Fullscreen card does the same): F11 in browsers and Explorer,
-    Alt+Enter in games and players."""
+def fullscreen(ru=None):
+    """'полный экран' / 'fullscreen'."""
+    ru = _ru() if ru is None else ru
     pid = ctypes.c_ulong()
     user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), ctypes.byref(pid))
     if _proc_name(pid.value) in BROWSERS:
         _key(0x7A)  # F11
-        return "Полный экран: F11"
+        return "Полный экран: F11" if ru else "Fullscreen: F11"
     _key(0x12, 0x0D)  # Alt+Enter
-    return "Полный экран: Alt+Enter"
+    return "Полный экран: Alt+Enter" if ru else "Fullscreen: Alt+Enter"
 
 
-def optiscaler():
-    """'меню оптискейлера': Insert, OptiScaler's default menu key (the ClawTweaks widget's OptiScaler card)."""
+def optiscaler(ru=None):
+    """'меню оптискейлера': Insert, OptiScaler's default menu key."""
+    ru = _ru() if ru is None else ru
     _key(0x2D)
-    return "Меню OptiScaler: Insert"
+    return "Меню OptiScaler: Insert" if ru else "OptiScaler menu: Insert"
 
 
 # ---------------------------------------------------------------- music: AIMP when it is installed
@@ -1024,22 +1094,23 @@ def _pids(image):
     return {int(row.split('","')[1]) for row in r.stdout.splitlines() if row.startswith('"') and '","' in row}
 
 
-def music(on=True):
+def music(on=True, ru=None):
+    ru = _ru() if ru is None else ru
     exe = aimp_exe()
     if not exe:
-        media("play_pause" if on else "stop")
-        return "Музыка включена" if on else "Музыка выключена"
+        media("play_pause" if on else "stop", ru=ru)
+        return ("Музыка включена" if on else "Музыка выключена") if ru else ("Music on" if on else "Music off")
     running = _pids("AIMP.exe")
     if not on:
         if running:
             subprocess.Popen([exe, "/PAUSE"], creationflags=NO_WINDOW)
-        return "Музыка на паузе"
+        return "Музыка на паузе" if ru else "Music paused"
     if not running:
         _aimp_start_in_tray()
     subprocess.Popen([exe, "/PLAY"], creationflags=NO_WINDOW)
-    if not running:  # (in case the settings did not take: the bar is hidden as it appears)
+    if not running:
         threading.Thread(target=aimp_hide_bar, args=(8.0,), daemon=True).start()
-    return "Музыка включена"
+    return "Музыка включена" if ru else "Music playing"
 
 
 def aimp_hide_bar(seconds=0.0):
@@ -1088,52 +1159,60 @@ def _aimp_start_in_tray():
 
 
 MUSIC_ON = re.compile(r"(?:ну\s+)?(?:включи|вруби|поставь|запусти|играй|сыграй|давай)\w*\s+(?:мне\s+)?(?:какую-нибудь\s+)?"
-                      r"(?:музык\w*|музон\w*|песн\w*|плейлист\w*)")
-MUSIC_OFF = re.compile(r"(?:выключи|выруби|останови|отключи|убери)\w*\s+(?:эту\s+)?(?:музык\w*|музон\w*|песн\w*)")
+                      r"(?:музык\w*|музон\w*|песн\w*|плейлист\w*)|"
+                      r"(?:play|turn on|start|resume)\s+(?:some\s+|the\s+)?(?:music|songs?|playlist)")
+MUSIC_OFF = re.compile(r"(?:выключи|выруби|останови|отключи|убери)\w*\s+(?:эту\s+)?(?:музык\w*|музон\w*|песн\w*)|"
+                       r"(?:turn off|stop|pause)\s+(?:the\s+)?music")
 
 
 def music_route(p):
+    ru = _ru(p)
     if MUSIC_ON.fullmatch(p):
-        return music(True), False
+        return music(True, ru=ru), False
     if MUSIC_OFF.fullmatch(p):
-        return music(False), False
+        return music(False, ru=ru), False
     return None
 
 
-def media(action):
+def media(action, ru=None):
+    ru = _ru() if ru is None else ru
     vk = {"play_pause": 0xB3, "next": 0xB0, "prev": 0xB1, "stop": 0xB2}.get(action, 0xB3)
     _key(vk)
-    return {"play_pause": "Пауза или воспроизведение", "next": "Следующий трек",
-            "prev": "Предыдущий трек", "stop": "Остановлено"}.get(action, "Готово")
+    if ru:
+        return {"play_pause": "Пауза или воспроизведение", "next": "Следующий трек",
+                "prev": "Предыдущий трек", "stop": "Остановлено"}.get(action, "Готово")
+    return {"play_pause": "Play or pause", "next": "Next track",
+            "prev": "Previous track", "stop": "Stopped"}.get(action, "Done")
 
 
-SETTINGS = [  # (phrase regex, ms-settings page, Russian name)
-    (r"блют|bluetooth|блу ?тус", "bluetooth", "Bluetooth"),
-    (r"вай ?фай|wi-?fi|беспроводн|сет", "network-wifi", "Wi-Fi"),
-    (r"звук|аудио", "sound", "звук"),
-    (r"ночн", "nightlight", "ночной свет"),
-    (r"экран|диспле|яркост|поворот", "display", "экран"),
-    (r"батаре|питани|энерг", "powersleep", "питание"),
-    (r"обновлен", "windowsupdate", "обновления"),
-    (r"приложени|программ", "appsfeatures", "приложения"),
-    (r"мыш|тачпад|сенсорн", "mousetouchpad", "мышь и тачпад"),
-    (r"клавиатур|язык|раскладк", "regionlanguage", "язык"),
-    (r"уведомлен", "notifications", "уведомления"),
-    (r"хранилищ|памят|диск", "storagesense", "хранилище"),
-    (r"тем|оформлен|фон|обои", "personalization", "персонализация"),
+SETTINGS = [  # (phrase regex, ms-settings page, ru name, en name)
+    (r"блют|bluetooth|блу ?тус", "bluetooth", "Bluetooth", "Bluetooth"),
+    (r"вай ?фай|wi-?fi|беспроводн|сет|network", "network-wifi", "Wi-Fi", "Wi-Fi"),
+    (r"звук|аудио|sound|audio", "sound", "звук", "sound"),
+    (r"ночн|night ?light", "nightlight", "ночной свет", "night light"),
+    (r"экран|диспле|яркост|поворот|display|screen|brightness", "display", "экран", "display"),
+    (r"батаре|питани|энерг|battery|power|sleep", "powersleep", "питание", "power & sleep"),
+    (r"обновлен|update", "windowsupdate", "обновления", "Windows Update"),
+    (r"приложени|программ|apps|programs", "appsfeatures", "приложения", "apps"),
+    (r"мыш|тачпад|сенсорн|mouse|touchpad", "mousetouchpad", "мышь и тачпад", "mouse & touchpad"),
+    (r"клавиатур|язык|раскладк|keyboard|language|region", "regionlanguage", "язык", "language"),
+    (r"уведомлен|notification", "notifications", "уведомления", "notifications"),
+    (r"хранилищ|памят|диск|storage|disk", "storagesense", "хранилище", "storage"),
+    (r"тем|оформлен|фон|обои|theme|personaliz|background|wallpaper", "personalization", "персонализация", "personalization"),
 ]
 
 
 def open_settings(p):
-    for pat, page, name in SETTINGS:
+    ru = _ru(p)
+    for pat, page, rname, ename in SETTINGS:
         if re.search(pat, p):
             os.startfile(f"ms-settings:{page}")
-            return f"Открываю параметры: {name}"
+            return f"Открываю параметры: {rname}" if ru else f"Opening settings: {ename}"
     os.startfile("ms-settings:")
-    return "Открываю параметры"
+    return "Открываю параметры" if ru else "Opening Windows Settings"
 
 
-INFO = {
+INFO_RU = {
     "battery": "$b=Get-CimInstance Win32_Battery; if($b){$s=if($b.BatteryStatus -eq 2){', заряжается'}else{''}; "
                "'Заряд батареи {0} процентов{1}' -f $b.EstimatedChargeRemaining,$s}else{'Батарея не найдена'}",
     "disk": "'На диске C свободно {0:N0} гигабайт' -f ((Get-PSDrive C).Free/1GB)",
@@ -1146,46 +1225,71 @@ INFO = {
     "uptime": "$t=(Get-Date)-(Get-CimInstance Win32_OperatingSystem).LastBootUpTime; "
               "'Компьютер работает {0} часов {1} минут' -f [int][math]::Floor($t.TotalHours), $t.Minutes",
 }
+INFO_EN = {
+    "battery": "$b=Get-CimInstance Win32_Battery; if($b){$s=if($b.BatteryStatus -eq 2){', charging'}else{''}; "
+               "'Battery {0}%{1}' -f $b.EstimatedChargeRemaining,$s}else{'No battery found'}",
+    "disk": "'Drive C has {0:N0} GB free' -f ((Get-PSDrive C).Free/1GB)",
+    "memory": "$o=Get-CimInstance Win32_OperatingSystem; 'Memory: {0:N1} of {1:N0} GB free' -f "
+              "($o.FreePhysicalMemory/1MB), ($o.TotalVisibleMemorySize/1MB)",
+    "cpu": "'CPU usage ' + (Get-CimInstance Win32_Processor).LoadPercentage + ' percent'",
+    "network": "$p=Get-NetConnectionProfile | Select -First 1; if($p){'Connected to ' + $p.Name}else{'Not connected'}",
+    "ip": "'IP address ' + ((Get-NetIPAddress -AddressFamily IPv4 | ?{$_.IPAddress -notlike '127.*' -and "
+          "$_.IPAddress -notlike '169.254.*'} | Select -First 1).IPAddress)",
+    "uptime": "$t=(Get-Date)-(Get-CimInstance Win32_OperatingSystem).LastBootUpTime; "
+              "'System uptime {0} hours {1} minutes' -f [int][math]::Floor($t.TotalHours), $t.Minutes",
+}
 MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября",
           "ноября", "декабря"]
 WEEKDAYS = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"]
+MONTHS_EN = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+             "November", "December"]
+WEEKDAYS_EN = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 
-def system_info(what):
+def system_info(what, ru=None):
+    ru = _ru() if ru is None else ru
     now = datetime.now()
     if what == "time":
-        return f"Сейчас {now:%H:%M}"
+        return f"Сейчас {now:%H:%M}" if ru else f"It is {now:%H:%M}"
     if what == "date":
-        return f"Сегодня {WEEKDAYS[now.weekday()]}, {now.day} {MONTHS[now.month - 1]}"
-    if what not in INFO:
+        return (f"Сегодня {WEEKDAYS[now.weekday()]}, {now.day} {MONTHS[now.month - 1]}" if ru
+                else f"Today is {WEEKDAYS_EN[now.weekday()]}, {MONTHS_EN[now.month - 1]} {now.day}")
+    tbl = INFO_RU if ru else INFO_EN
+    if what not in tbl:
         return None
-    return _ps_out(INFO[what])[1]
+    return _ps_out(tbl[what])[1]
 
 
 _timers = []
 
 
-def timer(action="set", seconds=0, text=""):
+def timer(action="set", seconds=0, text="", ru=None):
     """Timer, or a reminder when `text` is given (toast + voice + Telegram at the due time)."""
+    ru = _ru() if ru is None else ru
     if action == "cancel":
         n = len(_timers)
         for t in _timers:
             t.cancel()
         _timers.clear()
-        return "Таймер отменён" if n else "Активных таймеров нет"
+        return ("Таймер отменён" if n else "Активных таймеров нет") if ru \
+            else ("Timer cancelled" if n else "No active timers")
     if seconds <= 0:
-        return "Не поняла, на сколько поставить таймер"
+        return "Не поняла, на сколько поставить таймер" if ru else "I didn't catch how long to set the timer"
 
     def ring():
-        notify(text or "Время вышло!", "Напоминание" if text else "Таймер", kind="info", ms=15000)
+        title = ("Напоминание" if text else "Таймер") if ru else ("Reminder" if text else "Timer")
+        body = text or ("Время вышло!" if ru else "Time is up!")
+        notify(body, title, kind="info", ms=15000)
         import winsound
         for _ in range(3):
             winsound.Beep(1760, 250)
             time.sleep(0.1)
-        speak(f"Напоминаю: {text}" if text else "Таймер завершён")
+        spoken = (f"Напоминаю: {text}" if text else "Таймер завершён") if ru \
+            else (f"Reminder: {text}" if text else "Timer finished")
+        speak(spoken)
         if text:
             try:
-                telegram("--message", f"Напоминание: {text}")
+                telegram("--message", spoken)
             except Exception as e:
                 log(f"reminder telegram failed: {e}")
         if t in _timers:
@@ -1196,8 +1300,11 @@ def timer(action="set", seconds=0, text=""):
     t.start()
     m, s = divmod(int(seconds), 60)
     h, m = divmod(m, 60)
-    parts = " ".join(x for x in [f"{h} ч" * bool(h), f"{m} мин" * bool(m), f"{s} сек" * bool(s)] if x)
-    return f"Напомню через {parts}: {text}" if text else f"Таймер на {parts}"
+    if ru:
+        parts = " ".join(x for x in [f"{h} ч" * bool(h), f"{m} мин" * bool(m), f"{s} сек" * bool(s)] if x)
+        return f"Напомню через {parts}: {text}" if text else f"Таймер на {parts}"
+    parts = " ".join(x for x in [f"{h} h" * bool(h), f"{m} min" * bool(m), f"{s} s" * bool(s)] if x)
+    return f"Reminder in {parts}: {text}" if text else f"Timer set for {parts}"
 
 
 def _window_rect():
@@ -1250,7 +1357,8 @@ def screenshot(window=False):
     from PIL import ImageGrab
     hide_overlay_for_shot()
     os.makedirs(SHOTS, exist_ok=True)
-    stem = os.path.join(SHOTS, datetime.now().strftime("Снимок экрана %Y-%m-%d %H%M%S"))
+    prefix = "Снимок экрана" if _ru() else "Screenshot"
+    stem = os.path.join(SHOTS, datetime.now().strftime(f"{prefix} %Y-%m-%d %H%M%S"))
     path, n = stem + ".png", 1
     while os.path.exists(path):  # two shots in one second
         n += 1
@@ -1298,13 +1406,13 @@ def telegram(*args):
 
 def tg_text(phrase):
     t = re.sub(r"(?i)^.*?(телеграм\w*|telegram|тг)[\s,:.-]*", "", phrase).strip()
-    if not t:  # "отправь 56 в телеграм": the text sits between the verb and "в телеграм"
-        m = re.search(r"(?i)(?:напиши|отправ\w*|скинь|пошли|перешли)\s+(?:мне\s+)?(.+?)\s+(?:в|во)\s+"
+    if not t:  # "отправь 56 в телеграм" / "send hello to telegram"
+        m = re.search(r"(?i)(?:напиши|отправ\w*|скинь|пошли|перешли|send|message|write|text)\s+(?:мне\s+|me\s+)?(.+?)\s+(?:в|во|to|on|via)\s+"
                       r"(?:телеграм|telegram|тг)", phrase)
         t = m.group(1).strip() if m else ""
-    t = re.sub(r"(?i)^(сообщение|текст|напиши|что)\s+", "", t).strip()
+    t = re.sub(r"(?i)^(сообщение|текст|напиши|что|message|text|that)\s+", "", t).strip()
     expr = re.search(r"(\d+(?:[.,]\d+)?)\s*([-+*/×xх])\s*(\d+(?:[.,]\d+)?)", t)
-    if expr and re.search(r"(?i)ответ|решени|результат|сколько|посчитай", t):
+    if expr and re.search(r"(?i)ответ|решени|результат|сколько|посчитай|result|answer|calculate", t):
         op = {"-": "минус", "+": "плюс", "/": "разделить на"}.get(expr.group(2), "умножить на")
         r = eval_math(f"{expr.group(1)} {op} {expr.group(3)}")
         if r is not None:
@@ -1314,30 +1422,34 @@ def tg_text(phrase):
 
 # ====================================================================== windows & apps
 
-APPS = {  # key: (launch target, process names, window classes, Russian name)
-    "explorer": ("explorer.exe", ["explorer"], ["CabinetWClass"], "Проводник"),
-    "taskmgr": ("taskmgr.exe", ["taskmgr"], ["TaskManagerWindow"], "Диспетчер задач"),
-    "chrome": ("chrome", ["chrome"], [], "Google Chrome"),
-    "edge": ("msedge", ["msedge"], [], "Microsoft Edge"),
-    "notepad": ("notepad.exe", ["notepad"], [], "Блокнот"),
-    "calc": ("calc.exe", ["calculatorapp", "calculator"], [], "Калькулятор"),
-    "terminal": ("wt.exe", ["windowsterminal"], ["CASCADIA_HOSTING_WINDOW_CLASS"], "Терминал"),
-    "settings": ("ms-settings:", ["systemsettings"], [], "Параметры"),
-    "steam": ("steam://open/main", ["steam", "steamwebhelper"], [], "Steam"),
-    "telegram": ("tg://", ["telegram"], [], "Telegram"),
-    "paint": ("mspaint.exe", ["mspaint"], [], "Paint"),
+APPS = {  # key: (launch target, process names, window classes, ru name, en name)
+    "explorer": ("explorer.exe", ["explorer"], ["CabinetWClass"], "Проводник", "File Explorer"),
+    "taskmgr": ("taskmgr.exe", ["taskmgr"], ["TaskManagerWindow"], "Диспетчер задач", "Task Manager"),
+    "chrome": ("chrome", ["chrome"], [], "Google Chrome", "Google Chrome"),
+    "edge": ("msedge", ["msedge"], [], "Microsoft Edge", "Microsoft Edge"),
+    "notepad": ("notepad.exe", ["notepad"], [], "Блокнот", "Notepad"),
+    "calc": ("calc.exe", ["calculatorapp", "calculator"], [], "Калькулятор", "Calculator"),
+    "terminal": ("wt.exe", ["windowsterminal"], ["CASCADIA_HOSTING_WINDOW_CLASS"], "Терминал", "Terminal"),
+    "settings": ("ms-settings:", ["systemsettings"], [], "Параметры", "Settings"),
+    "steam": ("steam://open/main", ["steam", "steamwebhelper"], [], "Steam", "Steam"),
+    "telegram": ("tg://", ["telegram"], [], "Telegram", "Telegram"),
+    "paint": ("mspaint.exe", ["mspaint"], [], "Paint", "Paint"),
 }
-ALIASES = {"проводник": "explorer", "файлы": "explorer", "папки": "explorer", "диспетчер задач": "taskmgr",
-           "диспетчер": "taskmgr", "хром": "chrome", "гугл хром": "chrome", "google chrome": "chrome",
-           "браузер": "chrome", "эдж": "edge", "блокнот": "notepad", "калькулятор": "calc",
-           "терминал": "terminal", "консоль": "terminal", "параметры": "settings", "настройки": "settings",
-           "стим": "steam", "телеграм": "telegram", "тг": "telegram", "пейнт": "paint", "paint": "paint"}
-FOLDERS = [(r"рабоч\w* стол|desktop", "shell:Desktop", "Рабочий стол"),
-           (r"загрузк|download", "shell:Downloads", "Загрузки"),
-           (r"документ|document", "shell:Personal", "Документы"),
-           (r"изображен|картинк|фото|picture", "shell:My Pictures", "Изображения"),
-           (r"видео|video", "shell:My Video", "Видео"), (r"музык|music", "shell:My Music", "Музыка"),
-           (r"диск\w* [cс]\b", "C:\\", "Диск C")]
+ALIASES = {"проводник": "explorer", "файлы": "explorer", "папки": "explorer", "explorer": "explorer",
+           "file explorer": "explorer", "files": "explorer", "диспетчер задач": "taskmgr",
+           "диспетчер": "taskmgr", "task manager": "taskmgr", "хром": "chrome", "гугл хром": "chrome",
+           "google chrome": "chrome", "браузер": "chrome", "browser": "chrome", "эдж": "edge",
+           "блокнот": "notepad", "notepad": "notepad", "калькулятор": "calc", "calculator": "calc",
+           "терминал": "terminal", "консоль": "terminal", "terminal": "terminal", "параметры": "settings",
+           "настройки": "settings", "settings": "settings", "стим": "steam", "телеграм": "telegram",
+           "тг": "telegram", "пейнт": "paint", "paint": "paint"}
+FOLDERS = [(r"рабоч\w* стол|desktop", "shell:Desktop", "Рабочий стол", "Desktop"),
+           (r"загрузк|downloads?", "shell:Downloads", "Загрузки", "Downloads"),
+           (r"документ|documents?", "shell:Personal", "Документы", "Documents"),
+           (r"изображен|картинк|фото|pictures?", "shell:My Pictures", "Изображения", "Pictures"),
+           (r"видео|videos?", "shell:My Video", "Видео", "Videos"),
+           (r"музык|music", "shell:My Music", "Музыка", "Music"),
+           (r"диск\w* [cс]\b|[cс]\s+drive|drive\s+[cс]\b", "C:\\", "Диск C", "Drive C")]
 PROTECTED = {"explorer", "dwm", "csrss", "smss", "services", "lsass", "winlogon", "wininit", "svchost",
              "sihost", "fontdrvhost", "conhost", "python", "pythonw", "system", "registry", "audiodg",
              "ctfmon", "searchhost", "startmenuexperiencehost", "shellexperiencehost", "textinputhost", "applicationframehost"}
@@ -1497,20 +1609,23 @@ def find_app(query):
 
 
 def open_app(name, phrase="", new_window=False):
+    ru_out = _ru(phrase or name)
     p = (phrase or name).lower()
-    for pat, target, ru in FOLDERS:
+    for pat, target, rname, ename in FOLDERS:
         if re.search(pat, p) or re.search(pat, name.lower()):
             subprocess.Popen(["explorer.exe", target])
-            return f"Открываю: {ru}"
+            disp = rname if ru_out else ename
+            return f"Открываю: {disp}" if ru_out else f"Opening: {disp}"
     key = ALIASES.get(name.lower().strip(), name.lower().strip())
-    new_window = new_window or bool(re.search(r"нов\w+ окн|ещё одн|еще одн", p))
+    new_window = new_window or bool(re.search(r"нов\w+ окн|ещё одн|еще одн|new window|another window", p))
     if key in APPS:
-        target, procs, classes, ru = APPS[key]
+        target, procs, classes, rname, ename = APPS[key]
+        disp = rname if ru_out else ename
         if not new_window:
-            wins = top_windows(procs, classes, ru)
+            wins = top_windows(procs, classes, rname) or top_windows(procs, classes, ename)
             if wins:
                 activate(wins[0][0])
-                return f"{ru}: на весь экран"
+                return f"{disp}: на весь экран" if ru_out else f"{disp}: focused"
         before = {h for h, _ in top_windows(procs, classes)}
         if key == "explorer":
             subprocess.Popen(["explorer.exe", "shell:HomeFolder"])
@@ -1521,12 +1636,13 @@ def open_app(name, phrase="", new_window=False):
         else:
             os.startfile(target)
         threading.Thread(target=_activate_new, args=(procs, classes, before), daemon=True).start()
-        return f"{'Новое окно' if new_window else 'Открываю'}: {ru}"
+        return (f"{'Новое окно' if new_window else 'Открываю'}: {disp}" if ru_out
+                else f"{'New window' if new_window else 'Opening'}: {disp}")
     app = find_app(name)
     if app:
         os.startfile(app[1] if os.path.exists(app[1]) else f"shell:AppsFolder\\{app[1]}")
-        return f"Открываю: {app[0]}"
-    return f"Не нашла программу «{name}»"
+        return f"Открываю: {app[0]}" if ru_out else f"Opening: {app[0]}"
+    return f"Не нашла программу «{name}»" if ru_out else f"Could not find '{name}'"
 
 
 def _activate_new(procs, classes, before):
@@ -1581,25 +1697,33 @@ def running_process(name):
 
 def window_app(name, minimize):
     """'сверни клауди' minimizes its windows; 'разверни/покажи/переключись на хром' brings it to the front."""
+    ru_out = _ru()
     key = ALIASES.get(name, name)
-    procs, classes, ru = (APPS[key][1], APPS[key][2], APPS[key][3]) if key in APPS else ([key], [], name)
-    wins = top_windows(procs, classes, ru)
+    if key in APPS:
+        _, procs, classes, rname, ename = APPS[key]
+        disp = rname if ru_out else ename
+    else:
+        procs, classes, rname, ename, disp = [key], [], name, name, name
+    wins = top_windows(procs, classes, rname) or top_windows(procs, classes, ename)
     if not wins:
-        return f"{ru}: окон не найдено"
+        return f"{disp}: окон не найдено" if ru_out else f"{disp}: no windows found"
     for h, _ in wins:
         if minimize:
             user32.ShowWindow(h, 6)  # SW_MINIMIZE
     if not minimize:
         activate(wins[0][0])
-    return f"{ru}: {'свернула' if minimize else 'на экране'}"
+    return (f"{disp}: {'свернула' if minimize else 'на экране'}" if ru_out
+            else f"{disp}: {'minimized' if minimize else 'focused'}")
 
 
 def close_app(name):
+    ru_out = _ru(name)
     key = ALIASES.get(name.lower().strip(), name.lower().strip())
     if key in APPS:
-        _, procs, classes, ru = APPS[key]
+        _, procs, classes, rname, ename = APPS[key]
+        disp = rname if ru_out else ename
     else:
-        procs, classes, ru = [re.sub(r"[^\w.-]", "", key).removesuffix(".exe")], [], name
+        procs, classes, rname, ename, disp = [re.sub(r"[^\w.-]", "", key).removesuffix(".exe")], [], name, name, name
         hit = find_app(name)  # a program from "Папки с программами": its window belongs to that exe
         if hit and hit[1].lower().endswith(".exe"):
             procs.append(os.path.splitext(os.path.basename(hit[1]))[0].lower())
@@ -1607,28 +1731,33 @@ def close_app(name):
         wins = top_windows((), ["CabinetWClass"])
         for h, _ in wins:
             user32.PostMessageW(h, 0x0010, 0, 0)  # WM_CLOSE
-        return "Окна проводника закрыты" if wins else "Окон проводника нет"
-    wins = top_windows(procs, classes, ru)
+        return ("Окна проводника закрыты" if wins else "Окон проводника нет") if ru_out \
+            else ("Explorer windows closed" if wins else "No Explorer windows open")
+    wins = top_windows(procs, classes, rname) or top_windows(procs, classes, ename)
     if not wins:
-        return f"{ru}: окон не найдено"
+        return f"{disp}: окон не найдено" if ru_out else f"{disp}: no windows found"
     for h, _ in wins:
         user32.PostMessageW(h, 0x0010, 0, 0)  # polite close: the app may ask to save
     for _ in range(13):  # up to ~2.5 s, but return as soon as the windows are gone
         time.sleep(0.2)
-        left = top_windows(procs, classes, ru)
+        left = top_windows(procs, classes, rname) or top_windows(procs, classes, ename)
         if not left:
             break
     if not left:
-        return f"{ru} закрыт"
+        return f"{disp} закрыт" if ru_out else f"{disp} closed"
     pname = _proc_name(left[0][1])
     if pname in PROTECTED or not re.fullmatch(r"[\w.-]+", pname or ""):
-        return f"{ru}: окно не закрылось, системный процесс не трогаю"
-    if confirm(f"Завершить {ru} принудительно?", "Программа не закрылась сама, возможно, она ждёт сохранения. "
-               "При принудительном завершении несохранённые данные пропадут.", f"taskkill /F /IM {pname}.exe",
-               ok="Завершить"):
+        return (f"{disp}: окно не закрылось, системный процесс не трогаю" if ru_out
+                else f"{disp}: window did not close, protected system process")
+    title = f"Завершить {disp} принудительно?" if ru_out else f"Force close {disp}?"
+    msg = ("Программа не закрылась сама, возможно, она ждёт сохранения. "
+           "При принудительном завершении несохранённые данные пропадут." if ru_out
+           else "The app did not close normally; unsaved data may be lost if terminated.")
+    ok_lbl = "Завершить" if ru_out else "Force close"
+    if confirm(title, msg, f"taskkill /F /IM {pname}.exe", ok=ok_lbl):
         subprocess.run(["taskkill", "/F", "/IM", f"{pname}.exe"], capture_output=True, creationflags=NO_WINDOW)
-        return f"{ru} завершён принудительно"
-    return f"{ru}: оставила открытым"
+        return f"{disp} завершён принудительно" if ru_out else f"{disp} force closed"
+    return f"{disp}: оставила открытым" if ru_out else f"{disp}: left open"
 
 
 # ---------- files
@@ -1637,21 +1766,21 @@ HOME = os.path.expanduser("~")
 FILE_ROOTS = [os.path.join(HOME, d) for d in ("Desktop", "Documents", "Downloads", "Pictures", "Videos", "Music",
                                                "OneDrive")] + [SHOTS]
 FILE_KINDS = [  # (phrase regex, extensions)
-    (r"фото|фотк|картинк|изображен|скрин|снимок", {".png", ".jpg", ".jpeg", ".webp", ".heic", ".gif", ".bmp"}),
-    (r"видео|ролик|запис", {".mp4", ".mkv", ".mov", ".avi", ".webm"}),
+    (r"фото|фотк|картинк|изображен|скрин|снимок|photo|image|picture|screenshot", {".png", ".jpg", ".jpeg", ".webp", ".heic", ".gif", ".bmp"}),
+    (r"видео|ролик|запис|video|clip|recording", {".mp4", ".mkv", ".mov", ".avi", ".webm"}),
     (r"pdf|пдф", {".pdf"}),
-    (r"таблиц|эксел|excel", {".xlsx", ".xls", ".csv"}),
-    (r"презентац", {".pptx", ".ppt"}),
-    (r"документ|ворд|word", {".docx", ".doc", ".pdf", ".txt", ".md", ".odt", ".rtf"}),
-    (r"музык|песн|трек|аудио", {".mp3", ".flac", ".m4a", ".wav", ".ogg"}),
-    (r"архив", {".zip", ".7z", ".rar"}),
-    (r"торрент", {".torrent"}),
+    (r"таблиц|эксел|excel|spreadsheet", {".xlsx", ".xls", ".csv"}),
+    (r"презентац|presentation|slides", {".pptx", ".ppt"}),
+    (r"документ|ворд|word|document|doc\b", {".docx", ".doc", ".pdf", ".txt", ".md", ".odt", ".rtf"}),
+    (r"музык|песн|трек|аудио|music|song|track|audio", {".mp3", ".flac", ".m4a", ".wav", ".ogg"}),
+    (r"архив|archive|zip\b", {".zip", ".7z", ".rar"}),
+    (r"торрент|torrent", {".torrent"}),
 ]
 SKIP_DIRS = {"node_modules", "__pycache__", ".git", ".venv", "venv", "AppData", "$RECYCLE.BIN", "cache", "caches",
              "temp", "tmp", "logs", "rockstar games", "my games", "npu_cache"}
 SKIP_EXT = (".lnk", ".ini", ".tmp", ".bin", ".dat", ".db", ".log", ".cache", ".json", ".xml", ".sys", ".dll",
             ".pak", ".sav", ".lock", ".crdownload", ".part")
-DOWNLOAD_WORDS = r"скач\w*|закач\w*|загруж\w*|загрузк\w*|загрузок"
+DOWNLOAD_WORDS = r"скач\w*|закач\w*|загруж\w*|загрузк\w*|загрузок|downloaded|downloads?"
 TG_LIMIT = 50 * 1024 * 1024  # Telegram bot API upload limit
 
 
@@ -1665,11 +1794,14 @@ def _all_files():
 
 
 def _file_query(p):
-    """The name part of a file request: 'найди мне файл отчёт за май' -> 'отчёт за май'."""
+    """The name part of a file request: 'найди мне файл отчёт' -> 'отчёт' / 'find file report' -> 'report'."""
     q = re.sub(r"(?:найди|найти|отправ\w*|скинь|пришли|перешли|покажи|открой|мне|пожалуйста|файл\w*|где|лежит|"
-               r"в\s+(?:телеграм\w*|telegram|тг)|телеграм\w*|последн\w*|свеж\w*|недавн\w*|новы\w*|самы\w*|"
-               r"(?:в|из)\s+(?:" + DOWNLOAD_WORDS + r")|" + DOWNLOAD_WORDS + r"|"
-               r"под\s+названием|который\s+называется|называется|с\s+именем|с\s+рабочего\s+стола)",
+               r"find|search|send|show|open|locate|file\w*|where|is|the|a|an|me|please|on my pc|on disk|"
+               r"(?:в|to|via)\s+(?:телеграм\w*|telegram|тг)|телеграм\w*|telegram|последн\w*|свеж\w*|недавн\w*|новы\w*|самы\w*|"
+               r"latest|last|recent|newest|"
+               r"(?:в|из|in|from)\s+(?:" + DOWNLOAD_WORDS + r")|" + DOWNLOAD_WORDS + r"|"
+               r"под\s+названием|который\s+называется|называется|с\s+именем|с\s+рабочего\s+стола|"
+               r"named|called|from\s+desktop)",
                " ", p)
     for pat, _ in FILE_KINDS:
         q = re.sub(pat + r"\w*", " ", q)
@@ -1677,8 +1809,7 @@ def _file_query(p):
 
 
 def find_file(p):
-    """Best file for a spoken request: 'найди файл отчёт', 'последнее фото', 'pdf резюме'.
-    Returns a path or None. Recent files win ties; 'последний' means the newest of the kind."""
+    """Best file for a spoken request: 'найди файл отчёт', 'last photo', 'pdf resume'."""
     exts = next((e for pat, e in FILE_KINDS if re.search(pat, p)), None)
     q = _file_query(p)
     files = [f for f in _all_files() if exts is None or os.path.splitext(f)[1].lower() in exts]
@@ -1687,8 +1818,8 @@ def find_file(p):
     newest = lambda fs: max(fs, key=lambda f: os.path.getmtime(f))
     if re.search(DOWNLOAD_WORDS, p):  # "скачанный / загруженный / в загрузках" -> only Downloads
         files = [f for f in files if f.startswith(os.path.join(HOME, "Downloads"))] or files
-    if not q:  # "отправь последнее фото" / "покажи последний скаченный файл"
-        return newest(files) if re.search(r"последн|свеж|недавн|новы|" + DOWNLOAD_WORDS, p) else None
+    if not q:  # "отправь последнее фото" / "send last photo"
+        return newest(files) if re.search(r"последн|свеж|недавн|новы|latest|last|recent|newest|" + DOWNLOAD_WORDS, p) else None
     qs, words = _sound(q), [_sound(w) for w in q.split() if len(w) > 2]
     skel = lambda x: re.sub(r"[aeiou]", "", x)  # vowels drift in speech recognition, consonants hold
     best, score = None, 0.0
@@ -1820,64 +1951,74 @@ def locate_files(p):
 
 
 def send_file(p):
+    ru = _ru(p)
     found = locate_files(p)
     f = found[0] if found else None
     if not f:
-        return "Не нашла такой файл", True
+        return ("Не нашла такой файл" if ru else "Could not find that file"), True
     size = os.path.getsize(f)
     if size > TG_LIMIT:
-        return f"Файл {os.path.basename(f)} больше 50 МБ, Телеграм-бот его не примет", True
+        return (f"Файл {os.path.basename(f)} больше 50 МБ, Телеграм-бот его не примет" if ru
+                else f"{os.path.basename(f)} exceeds the 50 MB Telegram bot limit"), True
     # no confirmation: the chat is the user's own, a wrong file there is harmless (limit checked above)
     CTX["file"] = f
     FOUND.update(file=f, t=time.time())
     telegram("--file", f, "--message", os.path.basename(f))
-    return f"Отправила в Телеграм: {os.path.basename(f)}", False
+    return (f"Отправила в Телеграм: {os.path.basename(f)}" if ru
+            else f"Sent to Telegram: {os.path.basename(f)}"), False
 
 
 def show_file(p):
+    ru = _ru(p)
     found = locate_files(p)
     if not found:
-        return "Не нашла такой файл", True
+        return ("Не нашла такой файл" if ru else "Could not find that file"), True
     f = found[0]
     CTX["file"] = f  # "отправь его в телеграм"
     FOUND.update(file=f, t=time.time())
     subprocess.Popen(["explorer.exe", "/select,", f])
     folder = os.path.basename(os.path.dirname(f)) or os.path.dirname(f)
-    more = "\nЕщё: " + ", ".join(os.path.basename(x) for x in found[1:4]) if len(found) > 1 else ""
-    return f"Нашла: {os.path.basename(f)}, в папке {folder}{more}", False
+    if ru:
+        more = "\nЕщё: " + ", ".join(os.path.basename(x) for x in found[1:4]) if len(found) > 1 else ""
+        return f"Нашла: {os.path.basename(f)}, в папке {folder}{more}", False
+    more = "\nMore: " + ", ".join(os.path.basename(x) for x in found[1:4]) if len(found) > 1 else ""
+    return f"Found: {os.path.basename(f)}, in folder {folder}{more}", False
 
 
-# Xbox mode = Windows' gaming full screen experience. The state comes from its API; switching through the API
-# needs rights this process lacks (CanSetGamingFullScreenExperience() is False here), so Win+F11 toggles it,
-# the same fallback ClawTweaks uses. The state check keeps a toggle from going the wrong way.
 XBOX = r"(?:xbox|x-box|иксбокс\w*|икс бокс\w*)"
 TO_DESKTOP = (rf"(?:выйди|выход|выйти)\w*\s+из\s+(?:режима?\s+)?{XBOX}|(?:выключи|отключи|закрой)\w*\s+(?:режим\w*\s+)?{XBOX}|"
               r"(?:перейди|переключи\w*|верни\w*|вернись|давай|хочу)\s+.*(?:рабоч\w* стол|windows|виндовс|винд[уы])|"
-              r"^(?:режим\s+)?(?:windows|виндовс|рабочего стола|рабочий стол)$")
+              r"^(?:режим\s+)?(?:windows|виндовс|рабочего стола|рабочий стол)$|"
+              rf"(?:exit|leave|quit|disable|turn off)\s+(?:the\s+)?{XBOX}(?:\s+mode)?|"
+              r"(?:switch|go|return)\s+(?:back\s+)?to\s+(?:desktop|windows)(?:\s+mode)?|^(?:desktop|windows)\s+mode$")
 TO_XBOX = (rf"(?:перейди|переключи\w*|включи|запусти|верни\w*|вернись|давай|хочу)\s+.*(?:в\s+{XBOX}|режим\w*\s+{XBOX}|"
-           rf"консольн\w* режим|режим\w* консоли)|^(?:режим\s+)?{XBOX}(?:\s+режим)?$")
+           rf"консольн\w* режим|режим\w* консоли)|^(?:режим\s+)?{XBOX}(?:\s+режим)?$|"
+           rf"(?:switch|go|enter|turn on|enable)\s+.*(?:{XBOX}\s+mode|console\s+mode|^{XBOX}$)|"
+           rf"^{XBOX}\s+mode$")
 
 
-def xbox_mode(on):
+def xbox_mode(on, ru=None):
+    ru = _ru() if ru is None else ru
     try:
         api = ctypes.WinDLL("api-ms-win-gaming-experience-l1-1-0")
         active = bool(api.IsGamingFullScreenExperienceActive())
     except (OSError, AttributeError):
-        return "Режим Xbox на этом компьютере недоступен", True
+        return ("Режим Xbox на этом компьютере недоступен" if ru else "Xbox mode is unavailable on this PC"), True
     if active == on:
-        return ("Уже в режиме Xbox" if on else "Уже в режиме Windows"), True
+        if ru:
+            return ("Уже в режиме Xbox" if on else "Уже в режиме Windows"), True
+        return ("Already in Xbox mode" if on else "Already in Windows desktop mode"), True
     if not (api.CanSetGamingFullScreenExperience() and api.SetGamingFullScreenExperience(bool(on)) == 0):
         _key(0x5B, 0x7A)  # Win+F11
-    return ("Перехожу в режим Xbox" if on else "Перехожу в режим Windows"), False
+    if ru:
+        return ("Перехожу в режим Xbox" if on else "Перехожу в режим Windows"), False
+    return ("Switching to Xbox mode" if on else "Switching to Windows desktop mode"), False
 
 
-# Windows power mode (Settings, Power: "Режим питания"): the overlay scheme of the active power plan, no admin needed.
-# "Windows" must be in the phrase (or "режим питания"): ClawTweaks has its own "баланс" / "производительность" (TDP).
-# Whisper writes Windows as "виндовс", "виндус", "индус", "линдос" (heard on the user's Claw).
-POWER_MODES = [("961cc777-2547-4f9d-8174-7d86181b8a7a", "эффективность", r"эффективн|эконом|efficien"),
-               ("00000000-0000-0000-0000-000000000000", "баланс", r"баланс|сбалансир|balanc"),
-               ("ded574b5-45a0-4f42-8737-46345c09c238", "производительность", r"производительн|perform|перформанс|перфоманс")]
-WIN_WORD = r"windows|виндовс\w*|виндус\w*|\bвинд[аыуе]\b|индус\w*|линдос\w*|режим\w* питани"
+POWER_MODES = [("961cc777-2547-4f9d-8174-7d86181b8a7a", "эффективность", "efficiency", r"эффективн|эконом|efficien"),
+               ("00000000-0000-0000-0000-000000000000", "баланс", "balanced", r"баланс|сбалансир|balanc"),
+               ("ded574b5-45a0-4f42-8737-46345c09c238", "производительность", "performance", r"производительн|perform|перформанс|перфоманс")]
+WIN_WORD = r"windows|виндовс\w*|виндус\w*|\bвинд[аыуе]\b|индус\w*|линдос\w*|режим\w* питани|power mode"
 
 
 def power_mode(guid=None):
@@ -1897,9 +2038,9 @@ def power_mode(guid=None):
         return None
 
 
-def windows_theme(dark=None):
-    """Windows light / dark mode for the system and the apps (HKCU Personalize, no admin); dark=None toggles. The
-    change is announced (WM_SETTINGCHANGE "ImmersiveColorSet"), so the taskbar and open windows follow at once."""
+def windows_theme(dark=None, ru=None):
+    """Windows light / dark mode for the system and the apps (HKCU Personalize, no admin); dark=None toggles."""
+    ru = _ru() if ru is None else ru
     key = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as k:
         if dark is None:
@@ -1911,66 +2052,74 @@ def windows_theme(dark=None):
             winreg.SetValueEx(k, name, 0, winreg.REG_DWORD, 0 if dark else 1)
     res = ctypes.c_size_t()
     ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, "ImmersiveColorSet", 0x0002, 3000, ctypes.byref(res))
-    return "Тёмная тема Windows" if dark else "Светлая тема Windows"
+    if ru:
+        return "Тёмная тема Windows" if dark else "Светлая тема Windows"
+    return "Windows dark theme" if dark else "Windows light theme"
 
 
 def theme_route(p):
-    """"тёмная тема", "светлая тема", "переключи тему" ("ночной режим" / "дневной режим" are the night light)."""
-    if not re.search(r"\bтем[аыуе]\b|\bт[её]мн\w* (?:режим|оформлен)|\bсветл\w* (?:режим|оформлен)|dark mode|light mode", p):
+    """"тёмная тема", "dark theme", "light mode", "switch theme"."""
+    if not re.search(r"\bтем[аыуе]\b|\bт[её]мн\w* (?:режим|оформлен)|\bсветл\w* (?:режим|оформлен)|dark (?:mode|theme)|light (?:mode|theme)|switch theme|toggle theme", p):
         return None
-    if re.search(r"т[её]мн|ночн|dark", p):  # "ночная тема"; "ночной режим" alone never gets here: it is the night light
-        return windows_theme(True), False
+    ru = _ru(p)
+    if re.search(r"т[её]мн|ночн|dark", p):
+        return windows_theme(True, ru=ru), False
     if re.search(r"светл|light", p):
-        return windows_theme(False), False
-    if re.search(r"переключ|смени|поменя|другую", p):
-        return windows_theme(None), False
+        return windows_theme(False, ru=ru), False
+    if re.search(r"переключ|смени|поменя|другую|switch|toggle", p):
+        return windows_theme(None, ru=ru), False
     return None
 
 
 def night_route(p):
-    """Night light ahead of the app routes ("выключи ночной режим" was taken as closing an app called like that).
-    "дневной режим" / "дневной свет" = the night light off (not the light theme); "выключи дневной режим" = on."""
-    off = bool(re.search(r"\b(?:вы|от)ключ|убер|без ", p))
+    """Night light ahead of the app routes."""
+    ru = _ru(p)
+    off = bool(re.search(r"\b(?:вы|от)ключ|убер|без |\b(?:turn off|switch off|disable)\b", p))
     if re.search(r"дневн\w* (?:свет|режим)", p):
-        return night_light(off), False
+        return night_light(off, ru=ru), False
     if re.search(r"ночн\w* (?:свет|режим)|night ?light", p):
-        return night_light(None if re.search(r"переключ", p) else not off), False
+        return night_light(None if re.search(r"переключ|toggle", p) else not off, ru=ru), False
     return None
 
 
 def power_mode_route(p):
-    """"Windows эффективность / баланс / производительность", "режим питания …", "какой режим питания"."""
+    """"Windows эффективность / баланс / производительность" / "Windows performance / efficiency power mode"."""
     win = re.search(WIN_WORD, p)
     if not win and not re.search(r"энергоэффективн", p):
         return None
-    for guid, name, rx in POWER_MODES:
+    ru = _ru(p)
+    for guid, rname, ename, rx in POWER_MODES:
         if re.search(rx, p):
-            return (f"Режим питания Windows: {name}", False) if power_mode(guid) else \
-                ("Режим питания Windows не переключился: на этом компьютере его нет", True)
-    if win and re.search(r"какой|какая|сейчас|текущ", p):
+            disp = rname if ru else ename
+            if power_mode(guid):
+                return (f"Режим питания Windows: {disp}" if ru else f"Windows power mode: {disp}"), False
+            return ("Режим питания Windows не переключился: на этом компьютере его нет" if ru
+                    else "Could not switch Windows power mode"), True
+    if win and re.search(r"какой|какая|сейчас|текущ|what|current|status", p):
         cur = power_mode()
-        name = next((n for g, n, _ in POWER_MODES if g == cur), None)
-        return (f"Режим питания Windows: {name}" if name else "Режим питания Windows не определяется"), True
+        disp = next((rname if ru else ename for g, rname, ename, _ in POWER_MODES if g == cur), None)
+        if ru:
+            return (f"Режим питания Windows: {disp}" if disp else "Режим питания Windows не определяется"), True
+        return (f"Windows power mode: {disp}" if disp else "Windows power mode unavailable"), True
     return None
 
 
 def xbox_route(p):
-    if re.search(TO_XBOX, p) and not re.search(r"приложени|\bапп?\b|app\b", p):  # "открой приложение Xbox" is an app
-        return xbox_mode(True)
+    ru = _ru(p)
+    if re.search(TO_XBOX, p) and not re.search(r"приложени|\bапп?\b|app\b", p):
+        return xbox_mode(True, ru=ru)
     if re.search(TO_DESKTOP, p):
-        r = xbox_mode(False)
-        # "перейди на рабочий стол" on the desktop already means "сверни окна": not ours
-        if r[0].startswith("Уже") and not re.search(rf"{XBOX}|windows|виндовс|винд[уы]", p):
+        r = xbox_mode(False, ru=ru)
+        if r[0].startswith(("Уже", "Already")) and not re.search(rf"{XBOX}|windows|виндовс|винд[уы]", p):
             return None
         return r
     return None
 
 
-# Our own tray apps: launching one again opens its window (SaySo, ClawAmbilight, kbdhaptic all forward to the
-# running copy). Spoken as "настройки подсветки" or "открой хаптик".
-OWN_APPS = [("sayso", r"сейсо|сей со|sayso|say so|помощник\w*|ассистент\w*|мурмур\w*", "SaySo"),
-            ("ambilight", r"подсветк\w*|амбилайт\w*|ambilight", "подсветки"),
-            ("kbdhaptic", r"хаптик\w*|хэптик\w*|кбд ?хаптик\w*|kbd ?haptic|вибрац\w*|вибро\w*", "kbdhaptic")]
+# Our own tray apps
+OWN_APPS = [("sayso", r"сейсо|сей со|sayso|say so|помощник\w*|ассистент\w*|мурмур\w*", "SaySo", "SaySo"),
+            ("ambilight", r"подсветк\w*|амбилайт\w*|ambilight", "подсветки", "ClawAmbilight"),
+            ("kbdhaptic", r"хаптик\w*|хэптик\w*|кбд ?хаптик\w*|kbd ?haptic|вибрац\w*|вибро\w*", "kbdhaptic", "kbdhaptic")]
 
 
 def own_app_exe(key):
@@ -1986,36 +2135,40 @@ def own_app_exe(key):
 
 
 def own_app_route(p):
-    for key, words, name in OWN_APPS:
-        if re.search(rf"\b(?:настройк\w*|параметр\w*)\s+(?:\w+\s+)?(?:{words})", p) or re.match(
-                rf"(?:открой|покажи|запусти)\s+(?:мне\s+)?(?:{words})\s*$", p):
-            return open_own_app(key, name)
+    ru = _ru(p)
+    for key, words, rname, ename in OWN_APPS:
+        if re.search(rf"\b(?:настройк\w*|параметр\w*)\s+(?:\w+\s+)?(?:{words})|"
+                     rf"(?:settings|preferences)\s+(?:for\s+)?(?:{words})|(?:{words})\s+settings", p) or re.match(
+                rf"(?:открой|покажи|запусти|open|show|launch)\s+(?:мне\s+)?(?:{words})\s*$", p):
+            return open_own_app(key, rname if ru else ename)
     return None
 
 
 def open_own_app(key, name):
+    ru = _ru()
     exe = own_app_exe(key)
     if not exe:
-        return f"Не нашла программу {name}", True
+        return (f"Не нашла программу {name}" if ru else f"Could not find {name}"), True
     subprocess.Popen([exe] + (["--settings"] if key == "sayso" else []))
-    return f"Открываю настройки {name}", False
+    return (f"Открываю настройки {name}" if ru else f"Opening {name} settings"), False
 
 
-def window(action):
+def window(action, ru=None):
+    ru = _ru() if ru is None else ru
     if action == "minimize_all":
         _key(0x5B, 0x44)  # Win+D
-        return "Окна свёрнуты"
+        return "Окна свёрнуты" if ru else "Windows minimized"
     fg = user32.GetForegroundWindow()
     if action == "maximize" and fg:
         activate(fg)
-        return "Окно развёрнуто"
+        return "Окно развёрнуто" if ru else "Window maximized"
     if action == "close" and fg:
         user32.PostMessageW(fg, 0x0010, 0, 0)
-        return "Окно закрыто"
+        return "Окно закрыто" if ru else "Window closed"
     if action == "keyboard":
         os.startfile(r"C:\Program Files\Common Files\microsoft shared\ink\TabTip.exe")
-        return "Экранная клавиатура"
-    return "Нет активного окна"
+        return "Экранная клавиатура" if ru else "On-screen keyboard"
+    return "Нет активного окна" if ru else "No active window"
 
 
 def can_sleep():
@@ -2030,50 +2183,68 @@ def can_sleep():
     return bool(buf.raw[5]) and not buf.raw[20]
 
 
-def power(action, delay=0):
+def power(action, delay=0, ru=None):
+    ru = _ru() if ru is None else ru
     if action == "cancel":
         subprocess.run(["shutdown.exe", "/a"], capture_output=True, creationflags=NO_WINDOW)
-        return "Выключение отменено"
+        return "Выключение отменено" if ru else "Shutdown cancelled"
     if action == "sleep" and can_sleep():
-        if not confirm("Перевести в сон?", "Открытые программы останутся в памяти.", "sleep", ok="Сон"):
-            return "Отменено"
+        if not confirm("Перевести в сон?" if ru else "Put PC to sleep?",
+                       "Открытые программы останутся в памяти." if ru else "Open apps stay in memory.",
+                       "sleep", ok="Сон" if ru else "Sleep"):
+            return "Отменено" if ru else "Cancelled"
         threading.Timer(max(delay, 1), lambda: ctypes.windll.powrprof.SetSuspendState(False, False, False)).start()
-        return "Сон"
-    titles = {"sleep": ("Перевести в гибернацию?", "Обычный сон по команде здесь недоступен: компьютер уйдёт в гибернацию, "
-                        "открытые программы сохранятся.", "/h", "Гибернация"),
-              "hibernate": ("Перевести в гибернацию?", "Открытые программы сохранятся.", "/h", "Гибернация"),
-              "restart": ("Перезагрузить компьютер?", "Несохранённые данные пропадут.", "/r", "Перезагрузить"),
-              "shutdown": ("Выключить компьютер?", "Несохранённые данные пропадут.", "/s", "Выключить")}
+        return "Сон" if ru else "Sleeping"
+    if ru:
+        titles = {"sleep": ("Перевести в гибернацию?", "Обычный сон по команде здесь недоступен: компьютер уйдёт в гибернацию, "
+                            "открытые программы сохранятся.", "/h", "Гибернация"),
+                  "hibernate": ("Перевести в гибернацию?", "Открытые программы сохранятся.", "/h", "Гибернация"),
+                  "restart": ("Перезагрузить компьютер?", "Несохранённые данные пропадут.", "/r", "Перезагрузить"),
+                  "shutdown": ("Выключить компьютер?", "Несохранённые данные пропадут.", "/s", "Выключить")}
+    else:
+        titles = {"sleep": ("Hibernate PC?", "Modern standby is unavailable here; the PC will hibernate and preserve open apps.", "/h", "Hibernate"),
+                  "hibernate": ("Hibernate PC?", "Open apps will be preserved.", "/h", "Hibernate"),
+                  "restart": ("Restart PC?", "Unsaved data will be lost.", "/r", "Restart"),
+                  "shutdown": ("Shut down PC?", "Unsaved data will be lost.", "/s", "Shut down")}
     if action not in titles:
-        return "Не поняла, что сделать с питанием"
+        return "Не поняла, что сделать с питанием" if ru else "Unknown power action"
     title, msg, flag, ok = titles[action]
     if not confirm(title, msg, f"shutdown {flag}" + (f" /t {delay}" if delay and flag != "/h" else ""), ok=ok):
-        return "Отменено"
+        return "Отменено" if ru else "Cancelled"
     if flag == "/h":
         threading.Timer(max(delay, 1), lambda: subprocess.Popen(["shutdown.exe", "/h"])).start()
-        return "Гибернация"
-    subprocess.Popen(["shutdown.exe", flag, "/t", str(max(delay, 5)), "/c", "Голосовая команда"])
-    return "Выключаю" if flag == "/s" else "Перезагружаю"
+        return "Гибернация" if ru else "Hibernating"
+    subprocess.Popen(["shutdown.exe", flag, "/t", str(max(delay, 5)), "/c", "Voice command" if not ru else "Голосовая команда"])
+    if ru:
+        return "Выключаю" if flag == "/s" else "Перезагружаю"
+    return "Shutting down" if flag == "/s" else "Restarting"
 
 
 def run_command(command):
+    ru = _ru()
     if not command.strip():
-        return "Не поняла, какую команду выполнить"
-    if not confirm("Выполнить команду?", f"{assistant_title()} предлагает выполнить команду PowerShell.", command, ok="Выполнить"):
-        return "Команда отменена"
+        return "Не поняла, какую команду выполнить" if ru else "No command to run"
+    title = "Выполнить команду?" if ru else "Run command?"
+    msg = (f"{assistant_title()} предлагает выполнить команду PowerShell." if ru
+           else f"{assistant_title()} wants to run a PowerShell command.")
+    if not confirm(title, msg, command, ok="Выполнить" if ru else "Run"):
+        return "Команда отменена" if ru else "Command cancelled"
     rc, out = _ps_fresh(command)
     log(f"run_command rc={rc}: {out[:500]}")
     if rc != 0:
-        raise RuntimeError(out[-200:] or f"код {rc}")
-    return out[:200] or "Команда выполнена"
+        raise RuntimeError(out[-200:] or f"code {rc}")
+    return out[:200] or ("Команда выполнена" if ru else "Command finished")
 
 
 # ====================================================================== fast route (no model)
 
-SITES = [(r"ют[уь]б|youtube", "https://www.youtube.com", "YouTube"), (r"гугл\b|google", "https://www.google.com", "Google"),
-         (r"википеди|wikipedia", "https://ru.wikipedia.org", "Википедию"), (r"гитхаб|github", "https://github.com", "GitHub"),
-         (r"почт|gmail|джимейл", "https://mail.google.com", "почту"), (r"чат ?гпт|chatgpt", "https://chatgpt.com", "ChatGPT"),
-         (r"твич|twitch", "https://www.twitch.tv", "Twitch")]
+SITES = [(r"ют[уь]б|youtube", "https://www.youtube.com", "YouTube", "YouTube"),
+         (r"гугл\b|google", "https://www.google.com", "Google", "Google"),
+         (r"википеди|wikipedia", None, "Википедию", "Wikipedia"),
+         (r"гитхаб|github", "https://github.com", "GitHub", "GitHub"),
+         (r"почт|gmail|джимейл|mail", "https://mail.google.com", "почту", "mail"),
+         (r"чат ?гпт|chatgpt", "https://chatgpt.com", "ChatGPT", "ChatGPT"),
+         (r"твич|twitch", "https://www.twitch.tv", "Twitch", "Twitch")]
 
 
 def alias(name):
@@ -2089,168 +2260,192 @@ def alias(name):
 
 def fast_route(p):
     """Basic commands handled by plain Python. Returns (result_text, vocal) or None."""
-    if re.search(r"(обнови|пересканир|перечитай|проверь|просканир)\w*\s+(?:список\s+)?(?:установленн\w+\s+)?"
-                 r"(приложени|программ|игр)", p):
+    ru = _ru(p)
+    if re.search(r"(обнови|пересканир|перечитай|проверь|просканир)\w*\s+(?:список\s+)?(?:установленн\w+\s+)?(?:приложени|программ|игр)|"
+                 r"(?:refresh|rescan|update|reload)\s+(?:the\s+)?(?:apps?|programs?|games?)\s+list", p):
         return rescan_apps(), True
     if voice_settings.get("offline") and re.search(
             r"погод|сколько градусов|температур\w* (?:на улице|за окном)|зонт|будет ли дождь|будет ли снег|курс\w*\s|"
-            r"курс\w*$|где я\b|где мы\b|\bя\s+(?:сейчас\s+)?(?:нахожусь\s+|живу\s+)?в\s+", p):
-        return NEED_NET, False
+            r"курс\w*$|где я\b|где мы\b|\bя\s+(?:сейчас\s+)?(?:нахожусь\s+|живу\s+)?в\s+|"
+            r"\bweather\b|\bumbrella\b|\bforecast\b|exchange rate|where am i|\bi(?:'m| am) in\s+", p):
+        return _need_net(ru), False
     m = (re.search(r"\bя\s+(?:сейчас\s+|теперь\s+|уже\s+)?(?:нахожусь\s+|живу\s+|прилетел\w*\s+|приехал\w*\s+)?в\s+(.+)$", p)
-         or re.search(r"(?:моё|мое|мой)\s+(?:местоположение|город)\s+(?:теперь\s+)?(.+)$", p))
-    if m and not re.search(r"\bгде\b", p):
+         or re.search(r"(?:моё|мое|мой)\s+(?:местоположение|город)\s+(?:теперь\s+)?(.+)$", p)
+         or re.search(r"\b(?:i(?:'m| am)\s+(?:now\s+)?in|my\s+(?:city|location)\s+is|set\s+(?:my\s+)?location\s+(?:to\s+)?)\s*(.+)$", p))
+    if m and not re.search(r"\bгде\b|\bwhere\b", p):
         return net_skills.set_location(m.group(1), llm()), True
-    if re.search(r"где я\b|где мы\b|(?:моё|мое) местоположение$|какой у меня город|в каком я городе", p):
+    if re.search(r"где я\b|где мы\b|(?:моё|мое) местоположение$|какой у меня город|в каком я городе|"
+                 r"\bwhere am i\b|\bwhat is my (?:city|location)\b", p):
         return net_skills.where_am_i(), True
-    if re.search(r"погод|сколько градусов|температур\w* (?:на улице|за окном)|зонт|будет ли дождь|будет ли снег", p):
+    if re.search(r"погод|сколько градусов|температур\w* (?:на улице|за окном)|зонт|будет ли дождь|будет ли снег|"
+                 r"\bweather\b|\bumbrella\b|\bforecast\b|\bhow (?:hot|cold|warm) is it\b", p):
         CTX["kind"] = "weather"
         return net_skills.weather(p, llm()), True
-    if re.search(r"курс\w*|сколько стоит\s+(?:" + "|".join(c[0] for c in net_skills.CURRENCIES) + ")", p):
+    if re.search(r"курс\w*|exchange rate|сколько стоит\s+(?:" + "|".join(c[0] for c in net_skills.CURRENCIES) + r")|"
+                 r"(?:" + "|".join(c[0] for c in net_skills.CURRENCIES) + r")\s+(?:rate|to\s+\w+)", p):
         CTX["kind"] = "rate"
         return net_skills.rate(p), True
-    if re.search(r"отмени\w* (выключени|перезагруз)", p):
-        return power("cancel"), False
-    for pat, action in [(r"усып|спящ\w* режим|гибернац|в сон\b", "sleep"), (r"перезагру", "restart"),
-                        (r"выключи\w* (компьютер|пк|консоль|ноутбук|систему)|заверши\w* работу", "shutdown")]:
+    if re.search(r"отмени\w* (выключени|перезагруз)|cancel (?:shutdown|restart)", p):
+        return power("cancel", ru=ru), False
+    for pat, action in [(r"усып|спящ\w* режим|гибернац|в сон\b|\bhibernate\b|\bsleep\b", "sleep"),
+                        (r"перезагру|\brestart (?:the )?(?:pc|computer|system)\b|\breboot\b", "restart"),
+                        (r"выключи\w* (компьютер|пк|консоль|ноутбук|систему)|заверши\w* работу|"
+                         r"(?:shut\s*down|turn off|power off) (?:the )?(?:pc|computer|console|system)", "shutdown")]:
         if re.search(pat, p):
+            if action == "sleep" and re.search(r"параметр|настройк|settings|повер", p):
+                continue
             n = extract_number(p)
-            delay = int(n * (3600 if re.search(r"\bчас", p) else 1 if re.search(r"секунд", p) else 60)) if n else 0
-            return power(action, delay), False
-    if re.search(r"^(открой|запусти|зайди на|перейди на)\b", p) and not re.search(r"настройк|параметр|папк|програм", p):
-        for pat, url, ru in SITES:
+            delay = int(n * (3600 if re.search(r"\bчас|\bhour", p) else 1 if re.search(r"секунд|\bsec", p) else 60)) if n else 0
+            return power(action, delay, ru=ru), False
+    if re.search(r"^(открой|запусти|зайди на|перейди на|open|go to|launch)\b", p) and not re.search(r"настройк|параметр|папк|програм|settings|folder|app", p):
+        for pat, url, rname, ename in SITES:
             if re.search(pat, p):
-                os.startfile(url)
-                return f"Открываю {ru}", False
-    # "включи AIMP" means open too (sound, mic, backlight, night light were matched above)
-    m = re.match(r"^(?:откр\w*|запуст\w*|включи|вруби)\s+(?:мне\s+)?(?:приложение\s+|программу\s+|игру\s+)?(.+?)(?:\s+на\s+(?:пк|компьютере))?$", p)
-    if m and not re.search(r"настройк|параметр", p):
-        name = re.sub(r"^(новое|ещё одно|еще одно)\s+окно\s+", "", m.group(1)).strip()
+                os.startfile(url or ("https://ru.wikipedia.org" if ru else "https://en.wikipedia.org"))
+                disp = rname if ru else ename
+                return (f"Открываю {disp}" if ru else f"Opening {disp}"), False
+    m = re.match(r"^(?:откр\w*|запуст\w*|включи|вруби|open|launch|start|run)\s+(?:мне\s+|the\s+)?(?:приложение\s+|программу\s+|игру\s+|app\s+|game\s+)?(.+?)(?:\s+на\s+(?:пк|компьютере))?$", p)
+    if m and not re.search(r"настройк|параметр|settings", p):
+        name = re.sub(r"^(новое|ещё одно|еще одно|new|another)\s+(?:окно|window)\s+", "", m.group(1)).strip()
         if alias(name) or any(re.search(f[0], name) for f in FOLDERS) or find_app(name):
             return open_app(alias(name) or name, p), False
-    m = re.match(r"^(сверни|спрячь|убери|разверни|покажи|переключись на|перейди в|верни)\s+(?:окно\s+|программу\s+)?(.+)$", p)
-    if m and not re.search(r"^(вс[её]|окна|рабочий стол)", m.group(2)):
+    m = re.match(r"^(сверни|спрячь|убери|разверни|покажи|переключись на|перейди в|верни|minimize|hide|maximize|restore|focus|switch to|show)\s+(?:окно\s+|программу\s+|the\s+)?(.+)$", p)
+    if m and not re.search(r"^(вс[её]|окна|рабочий стол|all|windows|desktop)$", m.group(2)):
         target = alias(m.group(2)) or running_process(m.group(2))
         if target:
-            return window_app(target, minimize=m.group(1) in ("сверни", "спрячь", "убери")), False
-    m = re.match(r"^(?:закр\w*|убей|убить|прибей|заверши\w*|выключи|выруби)\s+(?:все\s+)?(?:окна\s+|окно\s+)?"
-                 r"(?:процесс\s+|программу\s+|приложение\s+)?(.+)$", p)
+            return window_app(target, minimize=m.group(1) in ("сверни", "спрячь", "убери", "minimize", "hide")), False
+    m = re.match(r"^(?:закр\w*|убей|убить|прибей|заверши\w*|выключи|выруби|close|quit|exit|kill|terminate)\s+"
+                 r"(?:все\s+|all\s+)?(?:окна\s+|окно\s+|the\s+)?(?:процесс\s+|программу\s+|приложение\s+|app\s+)?(.+)$", p)
     if m:
-        target = alias(m.group(1)) or running_process(m.group(1))  # "АИМП", "IIMP" -> aimp
+        target = alias(m.group(1)) or running_process(m.group(1))
         if target:
             return close_app(target), False
-    files_word = r"файл|документ|фото|фотк|картинк|изображен|видео|ролик|pdf|пдф|таблиц|презентац|архив|песн|торрент"
-    if re.search(files_word, p) and not re.search(r"сделай|снять|сними", p):
-        if re.search(r"телеграм|telegram|\bтг\b|отправ|скинь|пришли|перешли", p):
+    files_word = r"файл|документ|фото|фотк|картинк|изображен|видео|ролик|pdf|пдф|таблиц|презентац|архив|песн|торрент|\bfile\b|document|photo|picture|video|pdf|spreadsheet|archive"
+    if re.search(files_word, p) and not re.search(r"сделай|снять|сними|take|capture", p):
+        if re.search(r"телеграм|telegram|\bтг\b|отправ|скинь|пришли|перешли|\bsend\b", p):
             return send_file(p)
-        if re.search(r"найди|найти|где|покажи", p):
+        if re.search(r"найди|найти|где|покажи|\bfind\b|\bshow\b|\bwhere\b|\blocate\b", p):
             return show_file(p)
-    if re.search(r"телеграм|telegram|\bтг\b", p) and not re.search(r"скрин|снимок", p):
-        if re.search(r"буфер", p):
+    if re.search(r"телеграм|telegram|\bтг\b", p) and not re.search(r"скрин|снимок|screenshot", p):
+        if re.search(r"буфер|clipboard", p):
             return run_tool("clipboard_to_telegram", {}, p)
-        text = tg_text(p)  # dictated words after "телеграм" are sent verbatim, never paraphrased
-        if text and re.search(r"напиши|отправ|скинь|пошли|сообщ", p):
+        text = tg_text(p)
+        if text and re.search(r"напиши|отправ|скинь|пошли|сообщ|\bsend\b|\bwrite\b|\bmessage\b", p):
             telegram("--message", text)
-            return f"Отправила в Телеграм: {text}", False
-        return None  # no text after "телеграм": let Gemma figure it out
-    if re.search(r"скрин|снимок экрана", p):
-        if re.search(r"папк|открой\w* (?:все )?(?:скрин|снимки)", p):
+            return (f"Отправила в Телеграм: {text}" if ru else f"Sent to Telegram: {text}"), False
+        return None
+    if re.search(r"скрин|снимок экрана|screenshot|screen shot", p):
+        if re.search(r"папк|folder|открой\w* (?:все )?(?:скрин|снимки)|open screenshots", p):
             os.startfile(SHOTS)
-            return "Папка скриншотов", False
-        if re.search(r"област|част\w* экрана|выдел|фрагмент|кусо?к", p):
+            return ("Папка скриншотов" if ru else "Screenshots folder"), False
+        if re.search(r"област|част\w* экрана|выдел|фрагмент|кусо?к|region|area|selection|snip", p):
             hide_overlay_for_shot()
-            _key(0x5B, 0x10, 0x53)  # Win+Shift+S: Windows' own snip, it saves to the same folder
-            time.sleep(0.6)  # the snip freezes the screen a moment later: the reply card must come after that
-            return "Выдели область", False
-        win_only = bool(re.search(r"\bокн", p))  # (not "window": that local hid window() for "сверни окна")
-        clip = " и скопирован в буфер" if voice_settings.get("screenshot_clipboard") else ""
-        if re.search(r"телеграм|telegram|\bтг\b|отправ|скинь|пришли", p):
-            telegram("--file", screenshot(win_only), "--message", "Скриншот")
-            return "Скриншот отправлен в Телеграм", False
-        if re.search(r"буфер|скопируй", p) and not clip:
+            _key(0x5B, 0x10, 0x53)
+            time.sleep(0.6)
+            return ("Выдели область" if ru else "Select region"), False
+        win_only = bool(re.search(r"\bокн|\bwindow\b", p))
+        clip = (" и скопирован в буфер" if ru else " and copied to clipboard") if voice_settings.get("screenshot_clipboard") else ""
+        if re.search(r"телеграм|telegram|\bтг\b|отправ|скинь|пришли|\bsend\b", p):
+            telegram("--file", screenshot(win_only), "--message", "Скриншот" if ru else "Screenshot")
+            return ("Скриншот отправлен в Телеграм" if ru else "Screenshot sent to Telegram"), False
+        if re.search(r"буфер|скопируй|clipboard|copy", p) and not clip:
             path = screenshot(win_only)
             from PIL import Image
             _image_to_clipboard(Image.open(path))
-            return "Скриншот в буфере", False
+            return ("Скриншот в буфере" if ru else "Screenshot copied to clipboard"), False
         screenshot(win_only)
-        return f"Скриншот {'окна ' if win_only else ''}сохранён{clip}", False
-    # Whisper: "наполний экран", "Оптискалер", "Оптискейлер"
+        if ru:
+            return f"Скриншот {'окна ' if win_only else ''}сохранён{clip}", False
+        return f"{'Window s' if win_only else 'S'}creenshot saved{clip}", False
     if re.search(r"опти ?ск[еаэ]й?л|optiscal", p):
-        return optiscaler(), False
+        return optiscaler(ru=ru), False
     if re.search(r"(?:полн\w*|наполн\w*|весь|full) ?(?:экран|screen)|полноэкран|fullscreen", p):
-        return fullscreen(), False
-    if re.search(r"дневн\w* (свет|режим)", p):  # "дневной режим" = the night light off (not the light theme)
+        return fullscreen(ru=ru), False
+    if re.search(r"дневн\w* (свет|режим)", p):
         on = None if re.search(r"переключ", p) else not re.search(r"\b(вы|от)ключ|убер|без ", p)
-        return night_light(on), False
-    if re.search(r"автоповорот|поворот\w* экран|ориентаци", p):
-        _key(0x5B, 0x41)  # Win+A: the Auto-rotate tile (its flag lives in HKLM, needs admin)
-        return "Открыла быстрые настройки: плитка «Автоповорот»", False
-    if re.search(r"(настройк|параметр)\w*", p) and re.search(r"открой|покажи|зайди|перейди", p):
+        return night_light(on, ru=ru), False
+    if re.search(r"автоповорот|поворот\w* экран|ориентаци|auto[- ]?rotat|screen rotation", p):
+        _key(0x5B, 0x41)
+        return ("Открыла быстрые настройки: плитка «Автоповорот»" if ru
+                else "Opened Quick Settings: Auto-rotate tile"), False
+    if re.search(r"(настройк|параметр|settings)\w*", p) and re.search(r"открой|покажи|зайди|перейди|open|show|go to", p):
         return open_settings(p), False
-    if re.search(r"микрофон", p):
-        return mic(not re.search(r"\bвключ|\bразглуш|\bвключи", p) or bool(re.search(r"\b(вы|от)ключ", p))), False
-    if re.search(r"\bярк|\bярче|\bтемнее", p):
+    if re.search(r"микрофон|\bmic\b|\bmicrophone\b", p):
+        unmute = bool(re.search(r"\bвключ|\bразглуш|\bвключи|\bunmute\b|\bturn on\b|\benable\b", p))
+        mute_cmd = bool(re.search(r"\b(вы|от)ключ|\bmute\b|\bturn off\b|\bdisable\b", p))
+        return mic(not unmute or mute_cmd, ru=ru), False
+    if re.search(r"\bярк|\bярче|\bтемнее|\bbrightness\b|\bbrighter\b|\bdimmer\b|\bdarker\b", p):
         lv = parse_level(p)
         if not lv:
-            return _ps_out("'Яркость ' + (Get-CimInstance -Namespace root/wmi -ClassName "
-                           "WmiMonitorBrightness).CurrentBrightness + ' процентов'")[1], True
-        return brightness(**lv), False
-    if re.search(r"\bгромк|\bзвук|\bгромче|\bтише|\bпотише", p):
-        if re.search(r"\b(вы|от)ключ\w* звук|без звука|\bзаглуш|\bmute", p):
-            return volume(mute=True), False
+            if ru:
+                return _ps_out("'Яркость ' + (Get-CimInstance -Namespace root/wmi -ClassName "
+                               "WmiMonitorBrightness).CurrentBrightness + ' процентов'")[1], True
+            return _ps_out("'Brightness ' + (Get-CimInstance -Namespace root/wmi -ClassName "
+                           "WmiMonitorBrightness).CurrentBrightness + ' percent'")[1], True
+        return brightness(**lv, ru=ru), False
+    if re.search(r"\bгромк|\bзвук|\bгромче|\bтише|\bпотише|\bvolume\b|\blouder\b|\bquieter\b|\bsound\b|\bmute\b|\bunmute\b", p):
+        if re.search(r"\b(вы|от)ключ\w* звук|без звука|\bзаглуш|\bmute\b", p) and "unmute" not in p:
+            return volume(mute=True, ru=ru), False
         lv = parse_level(p)
-        if re.search(r"\bвключ\w* звук|\bверни звук", p) and not lv:
-            return volume(mute=False), False
+        if re.search(r"\bвключ\w* звук|\bверни звук|\bunmute\b", p) and not lv:
+            return volume(mute=False, ru=ru), False
         if not lv:
-            return f"Громкость {_audio('[Aud]::Get()')} процентов", True
-        return volume(**lv), False
-    if re.search(r"\bпауз|останови (музык|видео|воспроизв)|продолж\w* (музык|воспроизв)|\bвоспроизв", p):
-        media("play_pause")
-        # the reply repeats what was said: "пауза" -> "Пауза", not "Пауза или воспроизведение"
-        return ("Пауза" if re.search(r"пауз|останови", p) else "Воспроизведение"), False
-    if re.search(r"следующ\w* (трек|песн|композ)|переключи (трек|песн)", p):
-        return media("next"), False
-    if re.search(r"предыдущ\w* (трек|песн|композ)", p):
-        return media("prev"), False
-    if re.search(r"таймер|напомин|напомни", p):
-        if re.search(r"(отмен|сброс|удали|выключи)\w*\s+(все\s+)?(таймер|напоминан)", p):
-            return timer("cancel"), True
+            val = _audio('[Aud]::Get()')
+            return (f"Громкость {val} процентов" if ru else f"Volume {val} percent"), True
+        return volume(**lv, ru=ru), False
+    if re.search(r"\bпауз|останови (музык|видео|воспроизв)|продолж\w* (музык|воспроизв)|\bвоспроизв|\b(?:pause|resume|play)\b", p):
+        if re.search(r"\bpause\b|\bplay\b|\bresume\b", p) and re.search(r"\bgame\b", p):
+            pass  # game pause belongs to ClawTweaks
+        else:
+            media("play_pause", ru=ru)
+            if ru:
+                return ("Пауза" if re.search(r"пауз|останови", p) else "Воспроизведение"), False
+            return ("Paused" if "pause" in p else "Playing"), False
+    if re.search(r"следующ\w* (трек|песн|композ)|переключи (трек|песн)|next (?:track|song)", p):
+        return media("next", ru=ru), False
+    if re.search(r"предыдущ\w* (трек|песн|композ)|prev(?:ious)? (?:track|song)", p):
+        return media("prev", ru=ru), False
+    if re.search(r"таймер|напомин|напомни|\btimer\b|\bremind\b", p):
+        if re.search(r"(отмен|сброс|удали|выключи)\w*\s+(все\s+)?(таймер|напоминан)|"
+                     r"(?:cancel|clear|stop|delete)\s+(?:all\s+)?(?:timers?|reminders?)", p):
+            return timer("cancel", ru=ru), True
         text = ""
-        if re.search(r"напомни", p):  # "напомни через 10 минут позвонить маме"
-            m = re.search(r"(?:минут\w*|секунд\w*|час\w*|полчаса)\s+(.+)$", p)
+        if re.search(r"напомни|\bremind\b", p):
+            m = re.search(r"(?:минут\w*|секунд\w*|час\w*|полчаса|minutes?|mins?|seconds?|secs?|hours?|hrs?|half an hour)\s+(?:to\s+)?(.+)$", p)
             text = m.group(1).strip() if m else ""
-            text = re.sub(r"^(что|чтобы|о том что|про)\s+", "", text)
+            text = re.sub(r"^(?:что|чтобы|о том что|про|to|that)\s+", "", text)
             text = text[:1].upper() + text[1:]
         n = extract_number(p)
-        if n is None and re.search(r"полчаса", p):
+        if n is None and re.search(r"полчаса|half an hour", p):
             n, unit = 30, 60
         else:
-            unit = 3600 if re.search(r"\bчас", p) else 1 if re.search(r"секунд", p) else 60
-            n = 1 if n is None and re.search(r"\b(минуту|час)\b", p) else n
+            unit = 3600 if re.search(r"\bчас|\bhours?\b|\bhrs?\b", p) else 1 if re.search(r"секунд|\bseconds?\b|\bsecs?\b", p) else 60
+            n = 1 if n is None and re.search(r"\b(минуту|час|a minute|an hour|minute|hour)\b", p) else n
         if n is None:
-            return "Не поняла, на сколько поставить таймер", True
-        return timer("set", int(n * unit), text), True
-    if re.search(r"заблокир", p):
+            return ("Не поняла, на сколько поставить таймер" if ru else "I didn't catch the timer duration"), True
+        return timer("set", int(n * unit), text, ru=ru), True
+    if re.search(r"заблокир|lock (?:the )?(?:computer|screen|pc|workstation)", p):
         user32.LockWorkStation()
-        return "Компьютер заблокирован", False
-    if re.search(r"сверн\w* (все )?окна|покажи рабочий стол", p):
-        return window("minimize_all"), False
-    if re.search(r"экранн\w* клавиатур", p):
-        return window("keyboard"), False
-    for pat, what in [(r"сколько времени|который час|\bвремя\b", "time"),
-                      (r"какое (сегодня )?число|какая (сегодня )?дата|какой (сегодня )?день", "date"),
-                      (r"заряд|батаре|аккумулятор", "battery"),
-                      (r"мест\w* на диске|свободн\w* мест|диск\w* свобод", "disk"),
-                      (r"оперативн|памят\w* свобод|свободн\w* памят", "memory"),
-                      (r"загрузк\w* процессор|процессор загруж", "cpu"),
-                      (r"\bip\b|айпи|ай пи", "ip"),
-                      (r"(?:какая|какой|какую)\s+(?:сеть|wi-?fi|вай ?фай)|к\s+какой\s+сети|подключ\w*\s+(?:ли\s+)?к\s+(?:сети|интернету)", "network"), (r"сколько (уже )?работает|аптайм", "uptime")]:
+        return ("Компьютер заблокирован" if ru else "PC locked"), False
+    if re.search(r"сверн\w* (все )?окна|покажи рабочий стол|minimi[sz]e (?:all|everything)|show (?:the )?desktop", p):
+        return window("minimize_all", ru=ru), False
+    if re.search(r"экранн\w* клавиатур|(?:on-?screen|touch|virtual) keyboard", p):
+        return window("keyboard", ru=ru), False
+    for pat, what in [
+        (r"сколько времени|который час|\bвремя\b|what time|the time|current time", "time"),
+        (r"какое (сегодня )?число|какая (сегодня )?дата|какой (сегодня )?день|what (?:day|date) is it|today'?s date|the date", "date"),
+        (r"заряд|батаре|аккумулятор|\bbattery\b", "battery"),
+        (r"мест\w* на диске|свободн\w* мест|диск\w* свобод|disk space|free space", "disk"),
+        (r"оперативн|памят\w* свобод|свободн\w* памят|free (?:ram|memory)|ram usage", "memory"),
+        (r"загрузк\w* процессор|процессор загруж|cpu usage|cpu load", "cpu"),
+        (r"\bip\b|айпи|ай пи", "ip"),
+        (r"(?:какая|какой|какую)\s+(?:сеть|wi-?fi|вай ?фай)|к\s+какой\s+сети|подключ\w*\s+(?:ли\s+)?к\s+(?:сети|интернету)|what (?:wifi|network)|network name", "network"),
+        (r"сколько (уже )?работает|аптайм|\buptime\b", "uptime"),
+    ]:
         if re.search(pat, p):
             if info_only(p, what):
-                return system_info(what), True
-            # more than the bare question ("сколько времени в Москве", "сколько времени займёт ..."): the local
-            # answer would ignore the rest. A place gets its own time, anything else goes on to the internet / model
+                return system_info(what, ru=ru), True
             if what == "time":
-                m = re.search(r"\b(?:в|во)\s+([а-яёa-z-]+(?:\s+[а-яёa-z-]+)?)\s*$", p)
+                m = re.search(r"\b(?:в|во|in)\s+([а-яёa-z-]+(?:\s+[а-яёa-z-]+)?)\s*$", p)
                 if m and not bare():
                     try:
                         return net_skills.place_time(m.group(1), llm()), True
@@ -2263,45 +2458,47 @@ def fast_route(p):
     return internet_question(p)
 
 
-# words that may stand around a system question without changing it ("а сколько у меня сейчас заряда")
+# words that may stand around a system question without changing it
 INFO_FILLER = r"а|ну|и|скажи|подскажи|скажите|подскажите|пожалуйста|сейчас|сегодня|у|меня|мне|мой|моя|моё|мое|на|в|" \
               r"этом|компьютере|ноутбуке|пк|здесь|тут|узнай|покажи|проверь|ещё|еще|там|же|вот|какой|какая|какое|" \
-              r"сколько|уже|осталось|точно|точное|примерно"
+              r"сколько|уже|осталось|точно|точное|примерно|" \
+              r"what|what's|is|the|my|me|tell|check|show|please|right|now|left|free|much|on|this|pc|computer|system|today"
 INFO_OWN = {
-    "time": r"времени|время|который|час",
-    "date": r"число|дата|день|недели|числа",
-    "battery": r"заряд\w*|батаре\w*|аккумулятор\w*|процент\w*|уровень",
-    "disk": r"мест\w*|диск\w*|свобод\w*|гигабайт\w*|занят\w*",
-    "memory": r"оперативн\w*|памят\w*|свобод\w*|занят\w*|гигабайт\w*",
-    "cpu": r"загрузк\w*|процессор\w*|загруж\w*|нагрузк\w*",
-    "ip": r"ip|айпи|ай|пи|адрес\w*",
-    "network": r"сеть|сети|wi-?fi|wifi|вай|фай|вайфай|подключ\w*|интернет\w*|к|ли",
-    "uptime": r"работает|аптайм|компьютер|система|времени",
+    "time": r"времени|время|который|час|time|clock",
+    "date": r"число|дата|день|недели|числа|date|day",
+    "battery": r"заряд\w*|батаре\w*|аккумулятор\w*|процент\w*|уровень|battery|charge|level|percent",
+    "disk": r"мест\w*|диск\w*|свобод\w*|гигабайт\w*|занят\w*|disk|drive|space|storage",
+    "memory": r"оперативн\w*|памят\w*|свобод\w*|занят\w*|гигабайт\w*|memory|ram",
+    "cpu": r"загрузк\w*|процессор\w*|загруж\w*|нагрузк\w*|cpu|load|usage|processor",
+    "ip": r"ip|айпи|ай|пи|адрес\w*|address",
+    "network": r"сеть|сети|wi-?fi|wifi|вай|фай|вайфай|подключ\w*|интернет\w*|к|ли|network|name|connected",
+    "uptime": r"работает|аптайм|компьютер|система|времени|uptime|running",
 }
 
 
 def info_only(p, what):
-    """True when the phrase is just the system question: every word is the question's own or a filler.
-    A drive letter or other single letter does not count."""
-    words = re.findall(r"[a-zа-яё0-9-]{2,}", p)
+    """True when the phrase is just the system question."""
+    words = re.findall(r"[a-zа-яё0-9'-]{2,}", p)
     return all(re.fullmatch(f"(?:{INFO_OWN[what]}|{INFO_FILLER})", w) for w in words)
 
 
 def internet_question(p):
-    """'что такое X' / 'кто такой X' -> Wikipedia; other factual questions (and 'узнай в интернете ...')
-    -> DuckDuckGo + Gemma. None (Gemma answers from its own knowledge) when offline or not a question."""
-    # "кто такой Бэтмен, найди в интернете": the tail is an instruction, not part of the query
-    if CTX.get("chat_probe"):  # chat_route only asks whether this is a command
+    """'что такое X' / 'what is X' -> Wikipedia; other factual questions -> DuckDuckGo + Gemma."""
+    if CTX.get("chat_probe"):
         return None
-    p = re.sub(r",?\s*(?:найди|поищи|посмотри|глянь|загугли)\w*\s*(?:(?:в|по)\s+(?:интернете|сети|гуглу?|гугле))?\s*$",
+    ru = _ru(p)
+    p = re.sub(r",?\s*(?:найди|поищи|посмотри|глянь|загугли)\w*\s*(?:(?:в|по)\s+(?:интернете|сети|гуглу?|гугле))?\s*$|"
+               r",?\s*(?:search\s+(?:online|the web)|google\s+it|look\s+it\s+up)\s*$",
                "", p).strip(" ,")
-    m = re.match(r"^(?:а\s+)?(?:что такое|кто такой|кто такая|кто такие|что значит|что означает|"
-                 r"расскажи (?:мне )?(?:про|о|об))\s+(.+)$", p)
-    if not m:  # "найди Илона Маска" / "поищи информацию про Марс": Gemma turned it into a browser search
-        m = re.match(r"^(?:найди|поищи|загугли|погугли|узнай)\w*\s+(?:в\s+интернете\s+)?(?:(?:информацию|инфу|что-нибудь)\s+)?"
-                     r"(?:(?:о|об|про)\s+)?(.+)$", p)
+    m = (re.match(r"^(?:а\s+)?(?:что такое|кто такой|кто такая|кто такие|что значит|что означает|"
+                  r"расскажи (?:мне )?(?:про|о|об))\s+(.+)$", p)
+         or re.match(r"^(?:what is|what's|who is|who's|tell me about|define)\s+(?:a |an |the )?(.+)$", p))
+    if not m:
+        m = (re.match(r"^(?:найди|поищи|загугли|погугли|узнай)\w*\s+(?:в\s+интернете\s+)?(?:(?:информацию|инфу|что-нибудь)\s+)?"
+                      r"(?:(?:о|об|про)\s+)?(.+)$", p)
+             or re.match(r"^(?:search(?:\s+for)?|look\s+up|google|find(?:\s+out)?)\s+(?:about\s+|on\s+the\s+web\s+)?(.+)$", p))
     if bare() and (m or re.match(r"^(?:узнай|спроси|поищи ответ|найди ответ)\w*\s", p)):
-        return NEED_NET, False
+        return _need_net(ru), False
     try:
         if m:
             CTX.update(kind="wiki", query=m.group(1))
@@ -2309,7 +2506,8 @@ def internet_question(p):
             return (text, True) if text else None
         m = re.match(r"^(?:узнай|спроси|поищи ответ|найди ответ)\w*\s+(?:в интернете\s+)?(.+)$", p)
         if m or (re.match(r"^(?:а\s+)?(?:кто|что|где|когда|сколько|какой|какая|какое|какие|почему|зачем|как|чем|"
-                           r"откуда|куда|чей|чья)\b", p) and not re.search(r"\b(тебя|ты|твой|твоё|тебе|себя|вас)\b", p)):
+                           r"откуда|куда|чей|чья|who|what|where|when|how many|how much|how old|how tall|how far|how long|why|which)\b", p)
+                 and not re.search(r"\b(тебя|ты|твой|твоё|тебе|себя|вас|you|your|yourself)\b", p)):
             CTX["kind"] = "web"
             text = net_skills.web_answer(m.group(1) if m else p, llm_voice())
             return (text, True) if text else None
@@ -2319,17 +2517,25 @@ def internet_question(p):
 
 
 def rescan_apps():
-    """'обнови список приложений': rebuild the Start-menu + Desktop\\games list now and name new entries."""
+    """'обнови список приложений': rebuild the Start-menu + Desktop\\games list."""
+    ru = _ru()
     global _start_apps
     old = {n for n, _ in (_start_apps or [])}
     _start_apps = None
     new = start_apps()
     added = sorted({n for n, _ in new} - old) if old else []
-    msg = f"Нашла {len(new)} {net_skills.plural(len(new), 'программу', 'программы', 'программ')}"
+    if ru:
+        msg = f"Нашла {len(new)} {net_skills.plural(len(new), 'программу', 'программы', 'программ')}"
+        if added:
+            msg += ". Новые: " + ", ".join(added[:5]) + (" и другие" if len(added) > 5 else "")
+        elif old:
+            msg += ", новых нет"
+        return msg
+    msg = f"Found {len(new)} apps"
     if added:
-        msg += ". Новые: " + ", ".join(added[:5]) + (" и другие" if len(added) > 5 else "")
+        msg += ". New: " + ", ".join(added[:5]) + (" and more" if len(added) > 5 else "")
     elif old:
-        msg += ", новых нет"
+        msg += ", no new apps"
     return msg
 
 
@@ -2376,6 +2582,16 @@ NO_COMMAND = "Не знаю такой команды. Модель отключ
 NEED_NET = "Нужен интернет. Включён офлайн-режим"
 
 
+def _no_command(ru=None):
+    ru = _ru() if ru is None else ru
+    return NO_COMMAND if ru else "Unknown command. Model is disabled"
+
+
+def _need_net(ru=None):
+    ru = _ru() if ru is None else ru
+    return NEED_NET if ru else "Internet is needed. Offline mode is active"
+
+
 def bare():
     """"Полностью офлайн" with no model = commands only, chosen on purpose: no offers to load a model, no advice,
     no network tries and no voice at all (aloud(); the user: commands should just act). Unknown phrases get
@@ -2404,14 +2620,17 @@ def llm():
 
 
 def _speak_first(sentence):
-    """Web answers: say the first real sentence while Gemma writes the rest (skips the echoed date line,
-    "не нашла ответа" and junk; speak() later queues only what follows it)."""
+    """Web answers: say the first real sentence while Gemma writes the rest."""
     if EARLY.get("text") is not None or len(sentence) < 8:
         return
-    if re.match(r"(?i)сегодня\s+\d+\s+\w+\s+\d{4}", sentence) or re.search(r"(?i)не нашла|\d{9,}|(.)\1{9,}", sentence):
+    if (re.match(r"(?i)сегодня\s+\d+\s+\w+\s+\d{4}|Today is [A-Za-z]+ \d+, \d{4}", sentence)
+            or re.search(r"(?i)не нашла|could not find the answer|\d{9,}|(.)\1{9,}", sentence)):
         return
     s = re.sub(r"^(Нашла?|Нашёл|Нашел),?\s+(что\s+)?", "", sentence).strip()
-    s = gendered(s[:1].upper() + s[1:])  # report() genders the whole answer: the start must match it
+    if re.search(r"[а-яё]", s, re.I):
+        s = gendered(s[:1].upper() + s[1:])
+    else:
+        s = s[:1].upper() + s[1:]
     EARLY["text"] = s
     speak_now(s)
 
@@ -2442,25 +2661,29 @@ def llm_voice():
     return (lambda prompt: ask_text(prompt, on_sentence=_speak_first)) if gemma_on() else None
 
 
-def gemma_load(on):
+def gemma_load(on, ru=None):
     """'загрузи / выгрузи Гемму': the state file is the switch, ensure_server() never starts Gemma while off."""
+    ru = _ru() if ru is None else ru
     if on and not voice_settings.gemma_dir():
-        return "Gemma не скачана. Её можно скачать в настройках, вкладка «Помощник», вариант «Локально»"
+        return ("Gemma не скачана. Её можно скачать в настройках, вкладка «Помощник», вариант «Локально»" if ru
+                else "Gemma is not downloaded. Download it in Settings > Assistant > Local")
     with open(GEMMA_STATE, "w") as f:
         f.write("on" if on else "off")
     if on:
         threading.Thread(target=ensure_server, daemon=True).start()
-        return "Загружаю Gemma, это секунд десять"
+        return "Загружаю Gemma, это секунд десять" if ru else "Loading Gemma, about ten seconds"
     _ps_out("Get-CimInstance Win32_Process -Filter \"Name='pythonw.exe' or Name='python.exe'\" | "
             "? { $_.CommandLine -match 'npu_server' } | % { Stop-Process -Id $_.ProcessId -Force }", timeout=15)
-    return "Gemma выгружена, память свободна. Простые команды работают"
+    return ("Gemma выгружена, память свободна. Простые команды работают" if ru
+            else "Gemma unloaded, RAM freed. Built-in commands stay active")
 
 
 def ask_text(prompt, on_sentence=None):
-    """Plain-text Gemma call (no tool JSON): spoken answers built from search results, city names.
-    on_sentence: streamed, called with every finished sentence while the rest is still generated."""
-    return ask_messages([{"role": "system", "content": "Ты голосовой помощник. Отвечай по-русски, кратко, без markdown. " + gender_note()},
-                         {"role": "user", "content": prompt}], on_sentence)
+    """Plain-text Gemma call (no tool JSON): spoken answers built from search results, city names."""
+    ru = _ru(prompt)
+    sys_msg = ("Ты голосовой помощник. Отвечай по-русски, кратко, без markdown. " + gender_note()
+               if ru else "You are a voice assistant. Reply briefly in English, plain text without markdown.")
+    return ask_messages([{"role": "system", "content": sys_msg}, {"role": "user", "content": prompt}], on_sentence)
 
 
 def _stream_pieces(r):
@@ -2546,36 +2769,68 @@ SYSTEM = """Ты {name}, голосовой помощник на компьют
 "что такое собака" -> {"tool": "answer", "args": {}, "say": "Собака это домашнее животное, потомок волка."}
 "включи гирлянду на ёлке" -> {"tool": "answer", "args": {}, "say": "Это я пока не умею."}"""
 
+SYSTEM_EN = """You are {name}, a Windows desktop voice assistant. Always reply in English.
+Never invent a bio, age, or different name.
+Always respond with ONE JSON object and no extra text: {"tool": "<name>", "args": {...}, "say": "<short reply>"}
+
+Tools:
+- open_app {"name": str, "new_window": bool}  open an app or folder (name as heard)
+- close_app {"name": str}  close an application
+- open_url {"url": str}  open a website (full https:// URL)
+- web_search {"query": str}  search online
+- telegram_message {"text": str}  send text to Telegram
+- clipboard_to_telegram {}  send clipboard text to Telegram
+- media {"action": "play_pause"|"next"|"prev"}  media control
+- window {"action": "minimize_all"|"maximize"|"close"}  window control
+- power {"action": "sleep"|"shutdown"|"restart"|"cancel", "delay": seconds}  PC power
+- run_command {"command": str}  PowerShell command only if nothing above fits
+{extra_tools}- answer {}  answer a question or chat: put 1-3 short sentences in "say"
+
+Rules: if asked for an impossible action, choose answer and say you cannot do it.
+If unclear or cut off, choose answer and ask back. NEVER claim in answer that an action was performed.
+
+Examples:
+"open chrome" -> {"tool": "open_app", "args": {"name": "chrome"}, "say": "Opening."}
+"open a new chrome window" -> {"tool": "open_app", "args": {"name": "chrome", "new_window": true}, "say": "New window."}
+"close task manager" -> {"tool": "close_app", "args": {"name": "task manager"}, "say": "Closing."}
+"open youtube" -> {"tool": "open_url", "args": {"url": "https://www.youtube.com"}, "say": "Opening YouTube."}
+"search who is batman" -> {"tool": "web_search", "args": {"query": "who is Batman"}, "say": "Searching."}
+"send buy milk to telegram" -> {"tool": "telegram_message", "args": {"text": "Buy milk"}, "say": "Sent."}
+"shut down the pc in a minute" -> {"tool": "power", "args": {"action": "shutdown", "delay": 60}, "say": "Shutting down."}
+"what is a dog" -> {"tool": "answer", "args": {}, "say": "A dog is a domesticated mammal descended from wolves."}
+"turn on the christmas tree lights" -> {"tool": "answer", "args": {}, "say": "I cannot do that yet."}"""
 
 
-def system_prompt():
-    """SYSTEM with the assistant's name, plugin tools and the user's own commands (so a command added to
-    commands\\<lang>.json is usable through the model too)."""
+def system_prompt(ru=True):
+    """SYSTEM with the assistant's name, plugin tools and the user's own commands."""
     extra = "".join(f"- {name} {args}  {desc}\n" for name, (args, desc, _, _) in plugins.REG["tools"].items())
     says = [c["say"][0] for c in usercmd.items() if c.get("say")][:30]
     if says:
-        extra += ('- user_command {"say": str}  команда пользователя, "say" одна из: '
+        extra += (('- user_command {"say": str}  команда пользователя, "say" одна из: ' if ru
+                   else '- user_command {"say": str}  user command, "say" one of: ')
                   + "; ".join(says) + "\n")
-    name = voice_settings.get("assistant_name") or "Сэйсо"
-    return SYSTEM.replace("{name}", name).replace("{extra_tools}", extra) + "\n" + gender_note()
+    name = voice_settings.get("assistant_name") or ("Сэйсо" if ru else "SaySo")
+    tmpl = SYSTEM if ru else SYSTEM_EN
+    out = tmpl.replace("{name}", name).replace("{extra_tools}", extra)
+    return (out + "\n" + gender_note()) if ru else out
 
 
-CLAIMS = re.compile(r"(включен|выключен|отключен|открыт|закрыт|отправлен|установлен|сделан|готово)", re.I)
+CLAIMS = re.compile(r"(включен|выключен|отключен|открыт|закрыт|отправлен|установлен|сделан|готово|"
+                    r"enabled|disabled|turned on|turned off|opened|closed|sent|completed|done)", re.I)
 
 
 def ensure_server():
-    """Start the Gemma NPU server if it is down (autostart can be killed). Returns True when ready.
-    Never while unloaded on purpose (gemma_state.txt = off)."""
+    """Start the Gemma NPU server if it is down. Returns True when ready."""
     if not gemma_on():
         return False
     if provider() != "npu":
-        return True  # someone else's server: nothing to start here
+        return True
     try:
         urllib.request.urlopen(llm_endpoint() + "/models", timeout=3)
         return True
     except Exception:
         pass
-    report("Gemma загружается, это секунд десять", ok=True)
+    report("Gemma загружается, это секунд десять" if _ru() else "Loading Gemma, about ten seconds", ok=True)
     subprocess.Popen([PYW, os.path.join(HERE, "npu_server.py")], cwd=HERE)
     for _ in range(80):
         time.sleep(2)
@@ -2588,18 +2843,21 @@ def ensure_server():
 
 
 def ask_gemma(text):
+    ru = _reply_ru(text)
     if not ensure_server():
-        raise RuntimeError("сервер Gemma не запустился")
+        raise RuntimeError("сервер Gemma не запустился" if ru else "Gemma server did not start")
     L = last()
     hist = dialog_messages()
-    ctx = [f"Вопрос: {hist[i]['content'][:200]}\nТвой ответ: {hist[i + 1]['content'][:400]}"
+    ctx = [(f"Вопрос: {hist[i]['content'][:200]}\nТвой ответ: {hist[i + 1]['content'][:400]}" if ru
+            else f"Question: {hist[i]['content'][:200]}\nYour answer: {hist[i + 1]['content'][:400]}")
            for i in range(0, len(hist) - 1, 2)]
-    if L and all(m["content"] != L["q"] for m in hist):  # the last command too: "а 50" after "громкость 30"
-        ctx.append(f"Последняя команда: «{L['q'][:120]}», ответ: «{L['a'][:200]}»")
-    if ctx:  # "а он ...", "как ты говорил в первом ответе ..." make sense
-        text = "(Контекст разговора, от старого к новому:\n" + "\n".join(ctx) + ")\n" + text
-    # the answer is forced to start as JSON and stops at the line end: no ```json fence tokens (~0.05 s each)
-    body = {"messages": [{"role": "system", "content": system_prompt()}, {"role": "user", "content": text}],
+    if L and all(m["content"] != L["q"] for m in hist):
+        ctx.append((f"Последняя команда: «{L['q'][:120]}», ответ: «{L['a'][:200]}»" if ru
+                    else f"Last command: '{L['q'][:120]}', reply: '{L['a'][:200]}'"))
+    if ctx:
+        hdr = "(Контекст разговора, от старого к новому:\n" if ru else "(Conversation context, oldest to newest:\n"
+        text = hdr + "\n".join(ctx) + ")\n" + text
+    body = {"messages": [{"role": "system", "content": system_prompt(ru=ru)}, {"role": "user", "content": text}],
             "max_tokens": 300, "temperature": 0, "prefix": '{"tool": "', "stop": ["\n"], "stream": True}
     # streamed: an answer's first sentence is spoken while the model still writes the rest (a 3-sentence answer
     # took ~15 s before the voice started)
@@ -2642,7 +2900,8 @@ CHAT = {"on": False, "t": 0.0, "history": []}
 # DIALOG_IDLE of silence, on "пока" or "новая тема / забудь, о чём говорили".
 DIALOG_IDLE = 600
 FORGET = re.compile(r"(?:новая тема|давай о другом|давай сменим тему|сменим тему|забудь\s+(?:о чём|о чем|что|про что)?\s*"
-                    r"(?:мы\s+)?(?:говорили|обсуждали)|забудь контекст|забудь разговор|начн[её]м сначала)")
+                    r"(?:мы\s+)?(?:говорили|обсуждали)|забудь контекст|забудь разговор|начн[её]м сначала|"
+                    r"new topic|change (?:the )?topic|forget (?:what we were talking about|context|conversation)|start over)")
 
 
 def dialog_messages():
@@ -2658,30 +2917,35 @@ def dialog_add(q, a):
 CHAT_IDLE = 180
 CHAT_TURNS = 8  # messages kept (the NPU prompt is 2048 tokens)
 CHAT_FOLLOW_SEC = 12
-# short on purpose: the int4 Gemma on the NPU answers worse (garbled words, loops) with a long system prompt
 CHAT_SYSTEM = ("Ты {name}, голосовой помощник. Сейчас просто разговариваешь с пользователем на «ты». "
                "Отвечай по-русски, по существу, 2-5 предложений, без markdown и без приветствий. "
                "Не выдумывай погоду, курсы и новости. Если фраза непонятная, переспроси, что имелось в виду.")
+CHAT_SYSTEM_EN = ("You are {name}, a friendly voice assistant having a conversation. "
+                  "Reply concisely in English, 2-5 plain sentences without markdown or greetings. "
+                  "Do not invent weather, prices, or news. If unclear, ask what the user meant.")
 CHAT_ON = re.compile(r"(?:давай\s+|хочу\s+|можно\s+)?(?:поговорим|поболтаем|пообщаемся|побеседуем|поговорить|"
                      r"поболтать|пообщаться)(?:\s+с\s+тобой)?(?:\s+немного)?|поговори\s+со\s+мной|"
-                     r"(?:включи|начни|давай)\s+(?:режим\s+)?(?:разговор\w*|болтовн\w*|беседу)|режим\s+разговора")
+                     r"(?:включи|начни|давай)\s+(?:режим\s+)?(?:разговор\w*|болтовн\w*|беседу)|режим\s+разговора|"
+                     r"(?:let'?s\s+)?(?:chat|talk)(?:\s+with\s+me)?|start\s+chatting|chat\s+mode")
 CHAT_OFF = re.compile(r"(?:хватит|закончи\w*|заверши\w*|выйди\s+из|выключи|останови|прекрати)\s+"
                       r"(?:режим\w*\s+)?(?:разговор\w*|болта\w*|болтовн\w*|беседу|общени\w*)|конец\s+разговора|"
-                      r"давай\s+закончим")
+                      r"давай\s+закончим|(?:stop|end|exit|quit)\s+(?:the\s+)?(?:chat|conversation|talking)|stop\s+talking")
 CHAT_ONCE = re.compile(r"^(?:скажи\s+мне|как\s+(?:ты\s+)?думаешь|что\s+ты\s+думаешь|давай\s+обсудим|"
-                       r"поговори\s+со\s+мной\s+(?:о|об|про)|посоветуй|мне\s+нужен\s+совет)\b")
+                       r"поговори\s+со\s+мной\s+(?:о|об|про)|посоветуй|мне\s+нужен\s+совет|"
+                       r"tell\s+me|what\s+do\s+you\s+think|let'?s\s+discuss|give\s+me\s+advice|i\s+need\s+advice)\b")
 COMMAND_VERB = re.compile(r"^(?:включи|выключи|отключи|открой|закрой|запусти|сделай|поставь|отправь|сверни|"
                           r"разверни|убери|прибавь|убавь|заблокируй|перезагрузи|напиши|найди|скинь|"
-                          r"громче|тише|ярче|темнее|скриншот)\w*")
+                          r"громче|тише|ярче|темнее|скриншот|"
+                          r"turn\s+on|turn\s+off|enable|disable|open|close|launch|start|set|send|minimize|"
+                          r"maximize|mute|unmute|lock|restart|write|find|louder|quieter|brighter|darker|screenshot)\w*")
 
 
 CONTINUE_SEC = 120
-NUMS_ONLY = re.compile(r"(?:(?:а|и|ну|тогда|лучше|давай|теперь|может|на|сделай|поставь)\s+)*(\d+(?:[\s,.-]+\d+)*)")
+NUMS_ONLY = re.compile(r"(?:(?:а|и|ну|тогда|лучше|давай|теперь|может|на|сделай|поставь|and|then|make it|set it|to)\s+)*(\d+(?:[\s,.-]+\d+)*)")
 
 
 def continue_last(p):
-    """Only numbers right after a command with numbers: the same command with them ("ТДП 2530" -> "25 30"
-    runs "ТДП 25 30"; "громкость 30" -> "а 50" runs "громкость 50"). Built-in commands only, no model."""
+    """Only numbers right after a command with numbers."""
     m = NUMS_ONLY.fullmatch(p)
     L = last()
     if not m or not L or time.time() - L["t"] > CONTINUE_SEC or not re.search(r"\d", L["q"]):
@@ -2691,7 +2955,7 @@ def continue_last(p):
     r = command_route(q.lower().strip(" .!?,"), q)
     if r:
         log(f"continued «{L['q']}» as «{q}»")
-        CTX["continued"] = q  # the dialog memory keeps the full command, so the next numbers work too
+        CTX["continued"] = q
     return r
 
 
@@ -2702,58 +2966,66 @@ def chat_followup():
 
 def chat_reply(text):
     """One turn of free conversation with the model (history kept in CHAT)."""
+    ru = _reply_ru(text)
     if bare():
-        return NO_COMMAND, False
+        return _no_command(ru), False
     if not gemma_on():
         PENDING["load"] = time.time() + 20
-        return "Для разговора нужна Gemma. Загрузить её?", True
-    name = voice_settings.get("assistant_name") or "Сэйсо"
-    msgs = [{"role": "system", "content": CHAT_SYSTEM.replace("{name}", name) + " " + gender_note()}]
+        return ("Для разговора нужна Gemma. Загрузить её?" if ru
+                else "Gemma is required for chat. Load it now?"), True
+    name = voice_settings.get("assistant_name") or ("Сэйсо" if ru else "SaySo")
+    sys_content = (CHAT_SYSTEM.replace("{name}", name) + " " + gender_note()) if ru else CHAT_SYSTEM_EN.replace("{name}", name)
+    msgs = [{"role": "system", "content": sys_content}]
     L = last()
     hist = dialog_messages()
-    if L and all(m["content"] != L["q"] for m in hist):  # the last command outside the chat,
-        # so "25 30" right after "ТДП 2530" can be understood
+    if L and all(m["content"] != L["q"] for m in hist):
         msgs[0]["content"] += (f"\nПоследняя команда пользователя была «{L['q'][:120]}», помощник ответил "
-                               f"«{L['a'][:200]}». Обрывочная фраза скорее всего продолжает её.")
+                               f"«{L['a'][:200]}». Обрывочная фраза скорее всего продолжает её." if ru else
+                               f"\nUser's last command was '{L['q'][:120]}' and the reply was '{L['a'][:200]}'. "
+                               "A short fragment likely continues it.")
     msgs += hist + [{"role": "user", "content": text}]
 
-    def first(sentence):  # start the voice on the first sentence while the rest is generated
+    def first(sentence):
         sentence = re.sub(r"\s+", " ", re.sub(r"[*_#`]", "", sentence)).strip()
         if EARLY.get("text") is None and len(sentence) >= 4:
-            EARLY["text"] = sentence = gendered(sentence)  # report() genders the whole reply: the start must match
+            if ru and re.search(r"[а-яё]", sentence, re.I):
+                sentence = gendered(sentence)
+            EARLY["text"] = sentence
             speak_now(sentence)
     reply = ask_messages(msgs, on_sentence=first, max_tokens=400, temperature=0, repetition_penalty=1.2)
     reply = re.sub(r"\s+", " ", reply).strip()
     if EARLY.get("text") and not reply.startswith(EARLY["text"]):
-        EARLY.pop("text")  # the spoken start differs from the final text: say it all again rather than garble
-    CHAT["t"] = time.time()  # (the exchange goes to the dialog memory in report())
-    return reply or "Не расслышала, повтори, пожалуйста", True
+        EARLY.pop("text")
+    CHAT["t"] = time.time()
+    return reply or ("Не расслышала, повтори, пожалуйста" if ru else "I didn't catch that, please repeat"), True
 
 
 def chat_route(text, p):
-    """Conversation mode switches and turns. None = not a conversation phrase (the normal routes go on)."""
-    if bare():  # no model: "давай поговорим" must not switch on a chat that then swallows every command
+    """Conversation mode switches and turns."""
+    ru = _reply_ru(text)
+    if bare():
         CHAT.update(on=False, history=[])
         return None
     if CHAT["on"] and time.time() - CHAT["t"] > CHAT_IDLE:
-        CHAT["on"] = False  # the mode ends; the memory keeps its own DIALOG_IDLE
+        CHAT["on"] = False
     if CHAT_OFF.search(p):
         was = CHAT["on"]
         CHAT.update(on=False, history=[])
         CTX["end"] = True
-        return ("Хорошо, поговорим потом" if was else "Мы и не разговаривали"), True
-    m = CHAT_ON.match(re.sub(r"^(?:ну|а|слушай|эй)\s+", "", p))
+        if ru:
+            return ("Хорошо, поговорим потом" if was else "Мы и не разговаривали"), True
+        return ("Okay, talk later" if was else "We were not chatting"), True
+    cleaned = re.sub(r"^(?:ну|а|слушай|эй|hey|well|so)\s+", "", p)
+    m = CHAT_ON.match(cleaned)
     if m:
-        CHAT.update(on=True, t=time.time())  # what was asked just before stays in the memory
-        topic = re.sub(r"^\W+", "", re.sub(r"^(?:ну|а|слушай|эй)\s+", "", p)[m.end():])
-        if topic or not gemma_on():  # "давай поговорим о космосе": answer right away
+        CHAT.update(on=True, t=time.time())
+        topic = re.sub(r"^\W+", "", cleaned[m.end():])
+        if topic or not gemma_on():
             return chat_reply(text)
-        return "Давай. О чём поговорим?", True
+        return ("Давай. О чём поговорим?" if ru else "Sure, what would you like to talk about?"), True
     if CHAT["on"]:
-        if COMMAND_VERB.match(p):  # a command said during the conversation still runs as a command
+        if COMMAND_VERB.match(p):
             return None
-        # "ТДП 30", "яркость 40, частота экрана 48": no verb, but a known command. The internet answers stay
-        # out of this probe: "а что ты думаешь о ..." is a chat turn, not a web search
         CTX["chat_probe"] = True
         try:
             cmd = chain_route(text, p) or command_route(p, text)
@@ -2767,8 +3039,10 @@ def chat_route(text, p):
     return None
 
 
-def russian(say):
-    if not say or (re.search(r"[A-Za-z]{3,}", say) and not re.search(r"[А-Яа-яЁё]{3,}", say)):
+def russian(say, allow_en=False):
+    if not say:
+        return ""
+    if not allow_en and re.search(r"[A-Za-z]{3,}", say) and not re.search(r"[А-Яа-яЁё]{3,}", say):
         return ""
     s = re.split(r"(?<=[.!?])\s+", say.strip())
     return " ".join(s[:3])  # the tool prompt asks for 1-3 sentences
@@ -2776,6 +3050,7 @@ def russian(say):
 
 def run_tool(tool, args, phrase):
     """Execute Gemma's choice. Returns (result_text, vocal)."""
+    ru = _reply_ru(phrase)
     if tool == "open_app":
         return open_app(str(args.get("name", "")), phrase, bool(args.get("new_window"))), False
     if tool == "close_app":
@@ -2783,14 +3058,14 @@ def run_tool(tool, args, phrase):
     if tool == "open_url":
         url = re.sub(r"[^\w\-.:/?=&%~+]", "", str(args.get("url", "")))
         if not url:
-            raise ValueError("нет адреса")
+            raise ValueError("нет адреса" if ru else "missing URL")
         os.startfile(url if "://" in url else "https://" + url)
-        return "Открываю сайт", False
-    if tool == "web_search":  # answer by voice (a browser tab is not an answer)
+        return ("Открываю сайт" if ru else "Opening website"), False
+    if tool == "web_search":
         q = str(args.get("query") or phrase)
         CTX.update(kind="web", query=q)
         text = net_skills.wikipedia(q) or net_skills.web_answer(q, llm_voice())
-        return (text or "Не нашла ответа"), True
+        return (text or ("Не нашла ответа" if ru else "Could not find an answer")), True
     if tool in plugins.REG["tools"]:
         return plugins.REG["tools"][tool][2](args, phrase)
     if tool == "user_command":
@@ -2800,25 +3075,25 @@ def run_tool(tool, args, phrase):
     if tool == "telegram_message":
         text = str(args.get("text") or "").strip() or tg_text(phrase)
         if not text:
-            return "Не поняла, что отправить", True
+            return ("Не поняла, что отправить" if ru else "What should I send?"), True
         telegram("--message", text)
-        return "Отправила в Телеграм", False
+        return ("Отправила в Телеграм" if ru else "Sent to Telegram"), False
     if tool == "clipboard_to_telegram":
         import pyperclip
         text = pyperclip.paste().strip()
         if not text:
-            return "Буфер обмена пуст", True
+            return ("Буфер обмена пуст" if ru else "Clipboard is empty"), True
         telegram("--message", text)
-        return "Буфер обмена отправлен в Телеграм", False
+        return ("Буфер обмена отправлен в Телеграм" if ru else "Clipboard sent to Telegram"), False
     if tool == "media":
-        return media(str(args.get("action", "play_pause"))), False
+        return media(str(args.get("action", "play_pause")), ru=ru), False
     if tool == "window":
-        return window(str(args.get("action", "minimize_all"))), False
+        return window(str(args.get("action", "minimize_all")), ru=ru), False
     if tool == "power":
-        return power(str(args.get("action", "")), int(args.get("delay") or 0)), False
+        return power(str(args.get("action", "")), int(args.get("delay") or 0), ru=ru), False
     if tool == "run_command":
         return run_command(str(args.get("command", ""))), True
-    return None, True  # answer / unknown
+    return None, True
 
 
 # ---------------------------------------------------------------- typing into the focused field
@@ -2859,49 +3134,57 @@ def _erase(chars, keep):
 
 
 EDIT_COUNTS = {"одно": 1, "один": 1, "два": 2, "две": 2, "три": 3, "четыре": 4, "пять": 5, "шесть": 6, "семь": 7,
-             "восемь": 8, "девять": 9, "десять": 10}
-PUNCT = {"точка": ".", "запятая": ",", "вопрос": "?", "вопросы": "?", "вопросительный знак": "?", "знак вопроса": "?",
-         "восклицательный знак": "!", "восклицание": "!", "двоеточие": ":", "точка с запятой": ";",
-         "многоточие": "...", "открой скобку": "(", "закрой скобку": ")", "кавычки": "\""}
+               "восемь": 8, "девять": 9, "десять": 10,
+               "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
+PUNCT = {
+    "точка": ".", "запятая": ",", "вопрос": "?", "вопросы": "?", "вопросительный знак": "?", "знак вопроса": "?",
+    "восклицательный знак": "!", "восклицание": "!", "двоеточие": ":", "точка с запятой": ";",
+    "многоточие": "...", "открой скобку": "(", "закрой скобку": ")", "кавычки": "\"",
+    "period": ".", "full stop": ".", "comma": ",", "question mark": "?",
+    "exclamation mark": "!", "exclamation point": "!", "colon": ":", "semicolon": ";",
+    "ellipsis": "...", "open parenthesis": "(", "open paren": "(", "close parenthesis": ")", "close paren": ")",
+    "quotes": "\"", "quote": "\"",
+}
 
 
 def edit_route(text, dictation=True):
-    """Editing by voice when the whole utterance is a command: delete the last piece / words / sentence,
-    replace a word, new line, punctuation, undo, select / copy / cut / paste, cursor to start or end, Enter.
-    Commands that delete or undo act only in the window that got the voice text (Ctrl+A + Delete in
-    Explorer would delete files). With the command button (dictation=False) every edit needs that window,
-    so "скопируй" there still copies the last answer. Returns the reply or None (not an edit command)."""
+    """Editing by voice when the whole utterance is an editing command."""
     p = re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", text.lower().replace("ё", "е"))).strip()
+    ru = _reply_ru(text)
     same = _same_window()
     if not p or (not dictation and not same):
         return None
+    if voice_settings.get("language") == "ru" and p in ("space", "copy", "cut", "paste", "undo", "redo", "delete", "send"):
+        return None
     buf = TYPED["buf"] if same else ""
 
-    def need():  # destructive edits: only where the voice text went
-        return None if same else "Не вижу текста, который я напечатала в этом окне"
+    def need():
+        return None if same else ("Не вижу текста, который я напечатала в этом окне" if ru
+                                  else "I cannot find voice-typed text in this window")
 
-    # Whisper also writes "Отправите", "Отправьте", "Отправи", "Отправит" (dictate.log 2026-11-08)
     if re.fullmatch(r"(?:отправь|отправляй|отправить|отправим|отправите|отправьте|отправи|отправит|отправляем|отправка|"
-                    r"отправь сообщение|ввод|энтер|enter)", p):
-        if not same and not _send_window():  # (Explorer, desktop, terminal: an Enter there is not "send")
-            return "Не вижу, куда отправлять. Сначала надиктуй текст"
+                    r"отправь сообщение|ввод|энтер|enter|send(?: message)?|submit)", p):
+        if not same and not _send_window():
+            return ("Не вижу, куда отправлять. Сначала надиктуй текст" if ru
+                    else "Not sure where to send; dictate some text first")
         _key(0x0D)
-        TYPED.update(t=0, buf="")  # one Enter per typed text
-        return "Отправлено"
-    m = re.fullmatch(r"(?:замени|исправь|поменяй) (.+?) на (.+)", p)
+        TYPED.update(t=0, buf="")
+        return "Отправлено" if ru else "Sent"
+    m = re.fullmatch(r"(?:замени|исправь|поменяй) (.+?) на (.+)", p) or re.fullmatch(r"replace (.+?) with (.+)", p)
     if m:
         if need():
             return need()
         src = re.sub(r"[^\w\s]", " ", text).split()
-        old, new = m.group(1), " ".join(src[len(src) - len(m.group(2).split()):])  # keep the spoken case
+        old, new = m.group(1), " ".join(src[len(src) - len(m.group(2).split()):])
         i = buf.lower().replace("ё", "е").rfind(old)
         if i < 0:
-            return f"Не нашла «{old}» в надиктованном"
+            return f"Не нашла «{old}» в надиктованном" if ru else f"Could not find '{old}' in dictated text"
         tail = buf[i + len(old):]
         _erase(len(buf) - i, buf[:i])
         _paste_text(new + tail)
-        return f"Заменила на «{new}»"
-    m = re.fullmatch(r"(?:удали|удалей|удели|уделить|удалий|у-да-ли|у да ли|удалил\w?|удалить|удалите|удаляй|дили|дилли|сотри|стереть|убери) (?:последн\w+ )?(\d+|\w+ )?слов\w*", p)
+        return f"Заменила на «{new}»" if ru else f"Replaced with '{new}'"
+    m = (re.fullmatch(r"(?:удали|удалей|удели|уделить|удалий|у-да-ли|у да ли|удалил\w?|удалить|удалите|удаляй|дили|дилли|сотри|стереть|убери) (?:последн\w+ )?(\d+|\w+ )?слов\w*", p)
+         or re.fullmatch(r"(?:delete|remove|erase) (?:the )?(?:last )?(\d+|\w+ )?words?", p))
     if m:
         if need():
             return need()
@@ -2910,57 +3193,59 @@ def edit_route(text, dictation=True):
         if buf.strip():
             keep = re.sub(r"(?:\S+\s*){1,%d}$" % n, "", buf)
             _erase(len(buf) - len(keep), keep)
-        else:  # typed before this window was tracked: the editor's own word delete
+        else:
             for _ in range(n):
                 _key(0x11, 0x08)
             TYPED["buf"] = ""
-        return "Удалила слово" if n == 1 else f"Удалила слов: {n}"
-    if re.fullmatch(r"(?:удали|удалей|удели|уделить|удалий|у-да-ли|у да ли|удалил\w?|удалить|удалите|удаляй|дили|дилли|сотри|стереть|убери) (?:последн\w+ )?(?:предложени\w*|фраз\w*)", p):
+        if ru:
+            return "Удалила слово" if n == 1 else f"Удалила слов: {n}"
+        return "Deleted word" if n == 1 else f"Deleted {n} words"
+    if re.fullmatch(r"(?:удали|удалей|удели|уделить|удалий|у-да-ли|у да ли|удалил\w?|удалить|удалите|удаляй|дили|дилли|сотри|стереть|убери) (?:последн\w+ )?(?:предложени\w*|фраз\w*)|"
+                    r"(?:delete|remove|erase) (?:the )?(?:last )?(?:sentence|phrase)", p):
         if need():
             return need()
         if not buf.strip():
-            return "Не помню, что тут было написано"
+            return "Не помню, что тут было написано" if ru else "No dictated buffer to trim"
         body = re.sub(r"[.!?…]+\s*$", "", buf.rstrip())
         cut = max(body.rfind(c) for c in ".!?…\n")
         keep = buf[:cut + 1] if cut >= 0 else ""
         if cut >= 0 and buf[cut + 1:cut + 2] == " ":
             keep += " "
         _erase(len(buf) - len(keep), keep)
-        return "Удалила предложение"
-    # Whisper hears "удали" as "Удалей", "Удалил", "Дилли" and "сотри" as "Смотри" (dictate.log, 2026-11-04)
-    if re.fullmatch(r"(?:удали|удалей|удели|уделить|удалий|у-да-ли|у да ли|удалил\w?|удалить|удалите|удаляй|дили|дилли|сотри|стереть|убери|смотри)(?: это| последнее| написанное| что написал\w*)?", p):
+        return "Удалила предложение" if ru else "Deleted sentence"
+    if re.fullmatch(r"(?:удали|удалей|удели|уделить|удалий|у-да-ли|у да ли|удалил\w?|удалить|удалите|удаляй|дили|дилли|сотри|стереть|убери|смотри)(?: это| последнее| написанное| что написал\w*)?|"
+                    r"(?:delete|erase|scratch)(?: that| this| last)?", p):
         if need():
             return need()
         if TYPED["last"] and buf.endswith(TYPED["last"]):
             _erase(len(TYPED["last"]), buf[:-len(TYPED["last"])])
-        elif buf.strip():  # right after another edit: Ctrl+Z would bring the deleted text back
+        elif buf.strip():
             keep = re.sub(r"\S+\s*$", "", buf)
             _erase(len(buf) - len(keep), keep)
         else:
-            _key(0x11, 0x5A)  # Ctrl+Z undoes the last paste
+            _key(0x11, 0x5A)
             TYPED["buf"] = ""
-        return "Стёрла"
-    # "удали всё" as Whisper writes it: "удалить все", "Смотри, всё" (сотри), "удалим всё" (punctuation is gone here)
+        return "Стёрла" if ru else "Erased"
     if re.fullmatch(r"(?:очисти|очистить|очисти поле|(?:удали|удалить|удалите|удалим|удалей|удели|уделить|удалий|у-да-ли|у да ли|удалил\w?|дили|сотри|стереть|"
-                    r"сотрите|стери|смотри|очисти|очистить|убери) (?:вс\w|весь текст|текст полностью|вс\w полностью))", p):
+                    r"сотрите|стери|смотри|очисти|очистить|убери) (?:вс\w|весь текст|текст полностью|вс\w полностью))|"
+                    r"(?:clear all|clear (?:the )?field|delete all(?: text)?|erase all)", p):
         if need():
             return need()
         _key(0x11, 0x41)
         _key(0x2E)
         TYPED["buf"] = ""
-        return "Поле очищено"
-    if re.fullmatch(r"(?:новая строка|с новой строки|со следующей строки|следующая строка|перенос строки|перенеси строку|enter строка)", p):
-        _key(0x10, 0x0D)  # Shift+Enter: a line break; "отправь" is the Enter
+        return "Поле очищено" if ru else "Field cleared"
+    if re.fullmatch(r"(?:новая строка|с новой строки|со следующей строки|следующая строка|перенос строки|перенеси строку|enter строка|new line|next line|line break)", p):
+        _key(0x10, 0x0D)
         note_typed("\n")
         TYPED["case"] = "upper"
-        return "Новая строка"
-    if p == "пробел":
+        return "Новая строка" if ru else "New line"
+    if p in ("пробел", "space"):
         _paste_text(" ")
-        return "Пробел"
-    # "удали привет мир": the last place those words stand in the dictated text goes, the text after it stays
-    # (as "замени ... на ..."). Not found: an ordinary dictated phrase
-    m = re.fullmatch(r"(?:удали|удалей|удели|уделить|удалий|у-да-ли|у да ли|удалил\w?|удалить|удалите|удаляй|дили|дилли|"
+        return "Пробел" if ru else "Space"
+    m = (re.fullmatch(r"(?:удали|удалей|удели|уделить|удалий|у-да-ли|у да ли|удалил\w?|удалить|удалите|удаляй|дили|дилли|"
                      r"сотри|стереть|убери) (.+)", p)
+         or re.fullmatch(r"(?:delete|erase|remove) (.+)", p))
     if m and same and buf.strip():
         norm = buf.lower().replace("ё", "е")
         hits = list(re.finditer(r"(?<!\w)" + r"\W+".join(map(re.escape, m.group(1).split())) + r"(?!\w)", norm))
@@ -2975,17 +3260,16 @@ def edit_route(text, dictation=True):
             _erase(len(buf) - i, buf[:i])
             if tail:
                 _paste_text(tail)
-            return f"Удалила «{gone}»"
-    if re.fullmatch(r"(?:новый абзац|абзац|с нового абзаца)", p):
+            return f"Удалила «{gone}»" if ru else f"Deleted '{gone}'"
+    if re.fullmatch(r"(?:новый абзац|абзац|с нового абзаца|new paragraph|paragraph)", p):
         _key(0x10, 0x0D)
         _key(0x10, 0x0D)
         note_typed("\n\n")
         TYPED["case"] = "upper"
-        return "Новый абзац"
+        return "Новый абзац" if ru else "New paragraph"
     if p in PUNCT:
         mark = PUNCT[p]
         if same and mark not in "(\"":
-            # "слово " + "." -> "слово. "; Whisper's own end mark is replaced: "кефира. " + "?" -> "кефира? "
             tail = re.search(r"[.,!?:;…]*\s?$", buf).group() if buf.endswith(" ") or buf[-1:] in ".,!?:;…" else ""
             if "\n" not in tail:
                 _backspace(len(tail))
@@ -2993,59 +3277,59 @@ def edit_route(text, dictation=True):
         _paste_text(mark + ("" if mark in "(\"" else " "))
         TYPED["case"] = "upper" if mark in ".?!..." else "lower" if mark in ",:;" else ""
         return mark
-    if re.fullmatch(r"(?:с большой буквы|с заглавной|с заглавной буквы)", p):
+    if re.fullmatch(r"(?:с большой буквы|с заглавной|с заглавной буквы|capitalize next|uppercase next)", p):
         TYPED["case"] = "upper"
-        return "Следующее с большой буквы"
-    if re.fullmatch(r"(?:с маленькой буквы|со строчной|со строчной буквы|с маленькой)", p):
+        return "Следующее с большой буквы" if ru else "Next word capitalized"
+    if re.fullmatch(r"(?:с маленькой буквы|со строчной|со строчной буквы|с маленькой|lowercase next)", p):
         TYPED["case"] = "lower"
-        return "Следующее с маленькой буквы"
-    if re.fullmatch(r"(?:отмени|отменить|отмена|отмена действия|верни|верни как было|назад)", p):
+        return "Следующее с маленькой буквы" if ru else "Next word lowercase"
+    if re.fullmatch(r"(?:отмени|отменить|отмена|отмена действия|верни|верни как было|назад|undo)", p):
         if need():
             return need()
         _key(0x11, 0x5A)
         TYPED["buf"] = ""
-        return "Отменила"
-    if re.fullmatch(r"(?:повтори действие|вперед)", p) or (dictation and p == "повтори"):  # by the assistant "повтори" repeats its answer
+        return "Отменила" if ru else "Undone"
+    if re.fullmatch(r"(?:повтори действие|вперед|redo)", p) or (dictation and p == "повтори"):
         if need():
             return need()
         _key(0x11, 0x59)
         TYPED["buf"] = ""
-        return "Повторила"
-    if re.fullmatch(r"(?:выдели|выделить|выделите) (?:вс\w|весь текст)", p):
+        return "Повторила" if ru else "Redone"
+    if re.fullmatch(r"(?:выдели|выделить|выделите) (?:вс\w|весь текст)|select all", p):
         _key(0x11, 0x41)
-        return "Выделила всё"
-    if re.fullmatch(r"(?:скопируй вс\w|скопируй весь текст)", p):
+        return "Выделила всё" if ru else "Selected all"
+    if re.fullmatch(r"(?:скопируй вс\w|скопируй весь текст)|copy all", p):
         _key(0x11, 0x41)
         _key(0x11, 0x43)
-        _key(0x11, 0x23)  # Ctrl+End: drop the selection, cursor back at the end
-        return "Текст скопирован"
-    if re.fullmatch(r"(?:вырежи вс\w|вырежи весь текст)", p):
-        if need():
-            return need()
-        _key(0x11, 0x41)
-        _key(0x11, 0x58)
-        TYPED["buf"] = ""
-        return "Текст вырезан"
-    if dictation and re.fullmatch(r"(?:скопируй|копируй|скопировать)", p):
-        _key(0x11, 0x43)
-        return "Скопировала"
-    if dictation and re.fullmatch(r"(?:вырежи|вырезать)", p):
-        if need():
-            return need()
-        _key(0x11, 0x58)
-        TYPED["buf"] = ""
-        return "Вырезала"
-    if re.fullmatch(r"(?:вставь|вставить|вставь из буфера)", p):
-        _key(0x11, 0x56)
-        TYPED.update(hwnd=user32.GetForegroundWindow(), t=time.time(), buf="")  # unknown text; "отправь" may follow
-        return "Вставила"
-    if re.fullmatch(r"(?:в начало|в начало текста|курсор в начало)", p):
-        _key(0x11, 0x24)
-        TYPED["buf"] = ""  # the cursor left the end: word and sentence deletes would miss
-        return "В начале"
-    if re.fullmatch(r"(?:в конец|в конец текста|курсор в конец)", p):
         _key(0x11, 0x23)
-        return "В конце"
+        return "Текст скопирован" if ru else "Copied all"
+    if re.fullmatch(r"(?:вырежи вс\w|вырежи весь текст)|cut all", p):
+        if need():
+            return need()
+        _key(0x11, 0x41)
+        _key(0x11, 0x58)
+        TYPED["buf"] = ""
+        return "Текст вырезан" if ru else "Cut all"
+    if dictation and re.fullmatch(r"(?:скопируй|копируй|скопировать|copy)", p):
+        _key(0x11, 0x43)
+        return "Скопировала" if ru else "Copied"
+    if dictation and re.fullmatch(r"(?:вырежи|вырезать|cut)", p):
+        if need():
+            return need()
+        _key(0x11, 0x58)
+        TYPED["buf"] = ""
+        return "Вырезала" if ru else "Cut"
+    if re.fullmatch(r"(?:вставь|вставить|вставь из буфера|paste)", p):
+        _key(0x11, 0x56)
+        TYPED.update(hwnd=user32.GetForegroundWindow(), t=time.time(), buf="")
+        return "Вставила" if ru else "Pasted"
+    if re.fullmatch(r"(?:в начало|в начало текста|курсор в начало|go to start|cursor to start|beginning of text)", p):
+        _key(0x11, 0x24)
+        TYPED["buf"] = ""
+        return "В начале" if ru else "At start"
+    if re.fullmatch(r"(?:в конец|в конец текста|курсор в конец|go to end|cursor to end|end of text)", p):
+        _key(0x11, 0x23)
+        return "В конце" if ru else "At end"
     return None
 
 
@@ -3080,43 +3364,48 @@ def _same_window():
 
 
 def typing_route(text, p):
-    """'напиши …' types into the focused field like M1, 'отправь' presses Enter (only in the window that
-    just got voice text: a stray Enter in a terminal would run a command), plus допиши / с новой строки /
-    сотри / очисти поле. 'напиши в телеграм …' is not here: it goes to the Telegram bot."""
-    if re.match(r"^(напиши|отправь|скинь|пошли)\w*\s+(?:мне\s+)?(?:в|во)\s+(телеграм|telegram|тг)\b", p):
-        return None  # "напиши в телеграм купить хлеб": the Telegram bot, not the focused field
-    if PENDING.get("type", 0) > time.time() and not re.fullmatch(r"(отмена|не надо|ничего)", p):
-        PENDING.pop("type")  # after a bare "напиши": this whole utterance is the text
+    """'напиши …' / 'type …' types into the focused field, 'отправь' / 'send' presses Enter."""
+    ru = _reply_ru(text)
+    if re.match(r"^(?:напиши|отправь|скинь|пошли|write|send|message)\w*\s+(?:мне\s+|me\s+)?(?:в|во|to|on)\s+(?:телеграм|telegram|тг)\b", p):
+        return None
+    if PENDING.get("type", 0) > time.time() and not re.fullmatch(r"(отмена|не надо|ничего|cancel|never mind|nothing)", p):
+        PENDING.pop("type")
         body = text.strip()
         _paste_text(body[:1].upper() + body[1:])
-        return "Написала", False
-    if re.fullmatch(r"(напиши|допиши|пиши)", p):
+        return ("Написала" if ru else "Typed"), False
+    if re.fullmatch(r"(напиши|допиши|пиши|type|write|dictate)", p):
         PENDING["type"] = time.time() + 15
-        return "Что написать?", True
-    m = re.match(r"^\W*(напиши|допиши|с новой строки|новой строкой|новая строка)(?:\s+мне)?[\s:,.-]+(.+)$",
+        return ("Что написать?" if ru else "What should I type?"), True
+    m = re.match(r"^\W*(напиши|допиши|с новой строки|новой строкой|новая строка|type|write|append|new line)(?:\s+мне)?[\s:,.-]+(.+)$",
                  text.strip(), re.I | re.S)
     if m:
         verb, body = m.group(1).lower(), m.group(2).strip()
-        if verb == "допиши":
+        if verb in ("допиши", "append"):
             body = " " + body
         else:
             body = body[:1].upper() + body[1:]
-            if verb != "напиши":  # new line
-                _key(0x10, 0x0D)  # Shift+Enter: a line break, not "send", in messengers
+            if verb not in ("напиши", "type", "write"):
+                _key(0x10, 0x0D)
         _paste_text(body)
-        return {"напиши": "Написала", "допиши": "Дописала"}.get(verb, "Написала с новой строки"), False
+        if verb in ("допиши", "append"):
+            return ("Дописала" if ru else "Appended"), False
+        if verb in ("напиши", "type", "write"):
+            return ("Написала" if ru else "Typed"), False
+        return ("Написала с новой строки" if ru else "Typed on new line"), False
     if re.fullmatch(r"(отправь|отправляй|отправить|отправим|отправите|отправьте|отправи|отправит|отправляем|отправка|"
-                    r"отправь сообщение|ввод|энтер|enter)", p):  # the same variants as in edit_route
+                    r"отправь сообщение|ввод|энтер|enter|send(?: message)?|submit)", p):
         if not _send_window():
-            return "Не вижу, куда отправлять. Сначала скажи: напиши и текст", True
+            return ("Не вижу, куда отправлять. Сначала скажи: напиши и текст" if ru
+                    else "Not sure where to send. Say: type followed by text"), True
         _key(0x0D)
-        TYPED["t"] = 0  # one Enter per typed text
-        return "Отправила", False
-    edited = edit_route(text, dictation=False)  # the same editing commands as with the dictation button
+        TYPED["t"] = 0
+        return ("Отправлено" if ru else "Sent"), False
+    edited = edit_route(text, dictation=False)
     if edited:
         return edited, False
-    if re.fullmatch(r"(сотри|удали|удали это|удали последнее|смотри|очисти|очисти поле)", p):
-        return "Не вижу текста, который я напечатала в этом окне", True
+    if re.fullmatch(r"(сотри|удали|удали это|удали последнее|смотри|очисти|очисти поле|delete|erase|clear all)", p):
+        return ("Не вижу текста, который я напечатала в этом окне" if ru
+                else "No voice-typed text found in this window"), True
     return None
 
 
@@ -3137,7 +3426,7 @@ def last():
 HELP_SHORT = ("Я управляю звуком и яркостью, открываю и закрываю программы и игры, пишу текст "
               "в поле ввода, отправляю скриншоты и файлы в Телеграм, отвечаю на вопросы, говорю погоду и курс "
               "валют, ставлю таймеры. Скажи: отправь список команд в телеграм")
-HELP_FILE = os.path.join(HERE, "commands.txt")  # shown by the SaySo tray menu ("Что умеет")
+HELP_FILE = os.path.join(HERE, "commands.txt")  # shown by the SaySo tray menu ("Что умеет" / "Commands list")
 HELP_FULL = """🎙 SaySo: голосовой помощник
 🎙 Как позвать: держите кнопку диктовки и говорите: текст напечатается у курсора · нажмите кнопку команды и скажите команду · или скажите «{name}, …» (от сети, когда включено слушание) · после вопроса или ответа со сведениями я ещё слушаю несколько секунд · «стоп» перебивает ответ
 🔊 Звук и экран: громкость 40 · громче, тише · какая громкость / яркость · выключи / включи звук · яркость 70 · ночной свет вкл/выкл · микрофон вкл/выкл · пауза, следующий / предыдущий трек · экранная клавиатура · автоповорот экрана
@@ -3156,39 +3445,65 @@ HELP_FULL = """🎙 SaySo: голосовой помощник
 ✍️ Свои команды: настройки → «Команды»: открыть сайт или программу, нажать клавиши, webhook
 ❓ Помощь: что ты умеешь · список команд · что ты умеешь с файлами (команды по теме) · отправь список команд в телеграм"""
 
+HELP_FULL_EN = """🎙 SaySo: voice assistant
+🎙 Activation: hold the dictation key to type at the cursor · tap the command key to issue a command · or say '{name}, …' (with wake listening enabled) · follow-up listening stays open for a few seconds after answers · say 'stop' to interrupt playback
+🔊 Sound & Display: volume 40 · louder, quieter · what is volume / brightness · mute / unmute · brightness 70 · night light on/off · mute / unmute mic · pause, next / previous track · on-screen keyboard · auto-rotate screen
+🖥 Windows & System: minimize windows · minimize / maximize / switch to app · fullscreen (F11 / Alt+Enter) · OptiScaler menu · lock PC · wifi, bluetooth, airplane mode on/off · load / unload voice model · play / pause music · select all, copy, cut, paste · desktop / Xbox mode · Windows power mode: efficiency / balanced / performance · dark / light theme · sleep, restart, shut down (with confirmation) · cancel shutdown
+📂 Apps & Files: open / close any app or game · open youtube / google / mail / github · open bluetooth / wifi / sound / display settings · SaySo / ClawAmbilight / kbdhaptic settings · refresh apps list · custom app folders in Settings → More · find file … · open / show / copy found file
+⌨️ Voice Typing: type … · append … · new line … · send (presses Enter)
+✏️ Dictation Editing: delete · delete word / three words · delete sentence · clear all · delete <words> · replace … with … · space · new line · new paragraph · period, comma, question mark · capitalize / lowercase next · undo · redo · select / copy / cut all · copy, paste · go to start / end
+📸 Screenshots: screenshot · window screenshot · screenshot region · open screenshots folder
+📨 Telegram: send screenshot to telegram · send … to telegram · send clipboard to telegram · send file / last photo to telegram
+🌍 Web & Weather: weather · weather tomorrow / in city · exchange rate · what is … / who is … · general questions · I am in … · where am I
+ℹ️ System Info: time · date · battery · disk space · memory · CPU usage · IP · network · uptime
+⏱ Timers & Math: timer 10 minutes · remind me in … to … · cancel timers · what is 15 times 4 · 20 percent of 3000
+💬 Follow-ups: repeat · tell me more · copy reply · send to telegram · and tomorrow? / and euro? · thank you · goodbye
+🗣 Chat Mode (requires LLM): let's chat · keep talking (commands still work) · stop talking · one-off: what do you think …
+🧠 Model & Wake: load / unload Gemma · turn on / off listening
+✍️ Custom Commands: Settings → Commands: URL, app, shortcut keys, webhook
+❓ Help: what can you do · commands list · help with files · send commands list to telegram"""
 
-def help_full():
-    name = voice_settings.get("assistant_name") or "Сэйсо"
-    text = HELP_FULL.replace("{name}", name)
-    if voice_settings.get("one_button"):  # tap = command, hold = dictation on the same key
-        text = text.replace("держите кнопку диктовки и говорите: текст напечатается у курсора · нажмите кнопку команды и скажите команду",
-                            "держите кнопку и говорите: текст напечатается у курсора · коротко нажмите ту же кнопку и скажите команду")
-    own = [c["say"][0].replace("*", "…").strip() for c in usercmd.items() if c.get("say")][:12]
-    if own:  # the user's own phrases first, then where to add more
-        text = text.replace("✍️ Свои команды: ", "✍️ Свои команды: " + " · ".join(own) + " · добавить свои: ")
+
+def help_full(ru=None):
+    ru = voice_settings.ui_lang() == "ru" if ru is None else ru
+    name = voice_settings.get("assistant_name") or ("Сэйсо" if ru else "SaySo")
+    text = (HELP_FULL if ru else HELP_FULL_EN).replace("{name}", name)
+    if voice_settings.get("one_button"):
+        if ru:
+            text = text.replace("держите кнопку диктовки и говорите: текст напечатается у курсора · нажмите кнопку команды и скажите команду",
+                                "держите кнопку и говорите: текст напечатается у курсора · коротко нажмите ту же кнопку и скажите команду")
+        else:
+            text = text.replace("hold the dictation key to type at the cursor · tap the command key to issue a command",
+                                "hold the button to type at the cursor · tap the same button to issue a command")
+    own = [c["say"][0].replace("*", "…").strip() for c in usercmd.items(lang="ru" if ru else "en") if c.get("say")][:12]
+    if own:
+        hdr = "✍️ Свои команды: " if ru else "✍️ Custom Commands: "
+        add = "добавить свои: " if ru else "manage in "
+        text = text.replace(hdr, hdr + " · ".join(own) + " · " + add)
     return text + "".join("\n" + line for line in plugins.REG["help"])
 
 
-# "список команд": ready phrases, instant and offline (the model took 4-14 s and once said "Удалі")
 HELP_TOP = ["громкость 50", "сделай скриншот", "скриншот в телеграм", "напиши в телеграм купить хлеб",
             "найди файл отчёт за май", "погода на завтра", "таймер на 10 минут", "открой ютуб", "давай поговорим"]
+HELP_TOP_EN = ["volume 50", "take a screenshot", "send screenshot to telegram", "send buy bread to telegram",
+               "weather tomorrow", "timer for 10 minutes", "open youtube", "let's chat"]
 HELP_TOPICS = {"тг": "телеграм", "telegram": "телеграм", "звук": "громк", "музык": "трек", "снимк": "скриншот",
                "скрин": "скриншот", "диктовк": "правка", "текст": "правка", "редактир": "правка",
                "питани": "мощност", "тдп": "мощност", "вентилятор": "вентилятор", "игр": "игр", "интернет": "интернет",
-               "фото": "фото", "систем": "система", "модел": "модель", "гемм": "модель", "свет": "подсветк"}
+               "фото": "фото", "систем": "система", "модел": "модель", "гемм": "модель", "свет": "подсветк",
+               "sound": "sound", "audio": "sound", "music": "music", "files": "files", "file": "files",
+               "screen": "screenshot", "power": "power", "fans": "fans", "fan": "fans", "game": "game"}
 
 
-def _help_lines(topic):
-    """Items of the full list (plugins included) about a topic: a whole section when its title matches,
-    else the single items that mention it."""
+def _help_lines(topic, ru=True):
     stems = set()
     for w in re.findall(r"\w{3,}", topic):
-        stems.add(w[:max(4, len(w) - 3)])  # "файлами" -> "файл", "телеграмом" -> "телегра"
+        stems.add(w[:max(4, len(w) - 3)])
         stems.update(v for k, v in HELP_TOPICS.items() if w.startswith(k))
     out = []
-    for line in help_full().splitlines():
+    for line in help_full(ru=ru).splitlines():
         title, _, body = line.partition(":")
-        if not body or title.startswith("❓"):  # the help section itself
+        if not body or title.startswith("❓"):
             continue
         items = [i.strip() for i in re.split(r"\s+·\s+", body.strip()) if i.strip()]
         if any(s in title.lower() for s in stems):
@@ -3198,156 +3513,175 @@ def _help_lines(topic):
     return list(dict.fromkeys(out))
 
 
-def _help_list(items):
-    return "Можно сказать:\n" + "\n".join("• " + i.rstrip(".;") + "." for i in items[:12]) + \
-        "\nПолный список: «отправь список команд в телеграм»."  # the dot: a pause in TTS
+def _help_list(items, ru=True):
+    if ru:
+        return "Можно сказать:\n" + "\n".join("• " + i.rstrip(".;") + "." for i in items[:12]) + \
+            "\nПолный список: «отправь список команд в телеграм»."
+    return "You can say:\n" + "\n".join("• " + i.rstrip(".;") + "." for i in items[:12]) + \
+        "\nFull list: 'send commands list to telegram'."
 
 
 def help_answer(p):
-    """'список команд' / 'что ты умеешь' / 'что ты умеешь с файлами': phrases to say, one per line, from the
-    full list in Python. The model only answers a topic that no section or item mentions."""
-    m = re.search(r"(?:умеешь|можешь|команды|команд)\s+(?:делать\s+)?(?:с|со|про|для|по|в|во|о|об|насчёт|насчет)\s+(.+)$", p)
+    ru = _reply_ru(p)
+    m = (re.search(r"(?:умеешь|можешь|команды|команд)\s+(?:делать\s+)?(?:с|со|про|для|по|в|во|о|об|насчёт|насчет)\s+(.+)$", p)
+         or re.search(r"(?:help|commands)\s+(?:with|for|about|on)\s+(.+)$", p))
     if not m:
-        top = HELP_TOP + (["экорежим", "турбо режим"] if any(l.startswith("🎮 ClawTweaks") for l in plugins.REG["help"]) else [])
-        return _help_list(top)
-    items = _help_lines(m.group(1))
+        has_ct = any(l.startswith("🎮 ClawTweaks") for l in plugins.REG["help"])
+        if ru:
+            top = HELP_TOP + (["экорежим", "турбо режим"] if has_ct else [])
+        else:
+            top = HELP_TOP_EN + (["eco mode", "turbo mode"] if has_ct else [])
+        return _help_list(top, ru=ru)
+    items = _help_lines(m.group(1), ru=ru)
     if items:
-        return _help_list(items)
+        return _help_list(items, ru=ru)
     if gemma_on():
         try:
-            return _help_llm(p)
+            return _help_llm(p, ru=ru)
         except Exception as e:
             log(f"help_answer: {e!r}")
-    return f"Про «{m.group(1)}» команд нет. Скажи: список команд"
+    return (f"Про «{m.group(1)}» команд нет. Скажи: список команд" if ru
+            else f"No commands found for '{m.group(1)}'. Say: commands list")
 
 
-def _help_llm(p):
-    """A topic Python did not find: the model picks from the full list."""
-    text = ask_messages([{"role": "system", "content":
+def _help_llm(p, ru=True):
+    sys_msg = (
         "Ты голосовой помощник. Ниже полный список твоих голосовых команд. Ответь списком готовых фраз, которые "
         "пользователь может сказать: каждая с новой строки, начинается с «• », по-русски, без пояснений и "
-        "markdown. Каждая фраза конкретная, с примером вместо многоточия: «громкость 50», «найди файл отчёт за "
-        "май», «напиши в телеграм купить хлеб». Если спрашивают вообще, дай 10 самых полезных из разных "
-        "разделов, без «что ты умеешь»; если про тему, то только команды этой темы, до 10.\n\n" + help_full()},
-        {"role": "user", "content": p}], max_tokens=400)
+        "markdown. Каждая фраза конкретная, с примером вместо многоточия.\n\n" + help_full(True)
+        if ru else
+        "You are a voice assistant. Below is your command reference. Reply with ready-to-say phrases "
+        "starting with '• ' one per line, in English, without extra commentary.\n\n" + help_full(False))
+    text = ask_messages([{"role": "system", "content": sys_msg}, {"role": "user", "content": p}], max_tokens=400)
     lines = [l.strip() for l in text.splitlines() if l.strip().startswith(("•", "-"))]
     if len(lines) < 3:
         raise ValueError(f"not a list: {text!r}")
-    lines = ["• " + l.lstrip("•- ").rstrip(".;…").strip("«»\"") + "." for l in lines[:12]]  # the dot: a pause in TTS
-    return "Можно сказать:\n" + "\n".join(lines) + "\nПолный список: «отправь список команд в телеграм»."
+    lines = ["• " + l.lstrip("•- ").rstrip(".;…").strip("«»\"") + "." for l in lines[:12]]
+    if ru:
+        return "Можно сказать:\n" + "\n".join(lines) + "\nПолный список: «отправь список команд в телеграм»."
+    return "You can say:\n" + "\n".join(lines) + "\nFull list: 'send commands list to telegram'."
 
 
 def dialog_route(p):
-    """Follow-ups to the previous answer: repeat, send/copy it, more detail, "а завтра?"/"а евро?", goodbye."""
-    gemma = r"(?:гемм?[ауые]|джемм?[ауые]|гим+[ауые]|гемм?ой|gemma|модель|нейросеть)"
-    if re.fullmatch(rf"(?:выгрузи|выгрузить|отключи|отключить|выключи|выключить|останови|закрой)\w*\s+{gemma}", p):
-        return gemma_load(False), True
-    if re.fullmatch(rf"(?:загрузи|загрузить|включи|включить|запусти|запустить|подними)\w*\s+{gemma}", p) or (
-            PENDING.get("load", 0) > time.time() and re.fullmatch(r"(да|давай|загрузи|ага|конечно)\w*", p)):
+    """Follow-ups to the previous answer: repeat, send/copy it, more detail, goodbye."""
+    ru = _reply_ru(p)
+    gemma = r"(?:гемм?[ауые]|джемм?[ауые]|гим+[ауые]|гемм?ой|gemma|модель|нейросеть|model)"
+    if re.fullmatch(rf"(?:выгрузи|выгрузить|отключи|отключить|выключи|выключить|останови|закрой|unload|disable|stop|close)\w*\s+(?:the\s+)?{gemma}", p):
+        return gemma_load(False, ru=ru), True
+    if re.fullmatch(rf"(?:загрузи|загрузить|включи|включить|запусти|запустить|подними|load|enable|start)\w*\s+(?:the\s+)?{gemma}", p) or (
+            PENDING.get("load", 0) > time.time() and re.fullmatch(r"(да|давай|загрузи|ага|конечно|yes|yeah|yep|sure|ok|okay|load it)\w*", p)):
         PENDING.pop("load", None)
-        return gemma_load(True), True
+        return gemma_load(True, ru=ru), True
     if PENDING.get("load", 0) > time.time() and re.fullmatch(r"(нет|не надо|не нужно|не|отмена|не стоит|потом|"
-                                                             r"не загружай|не хочу)\w*", p):
+                                                             r"не загружай|не хочу|no|nope|cancel|not now|later)\w*", p):
         PENDING.pop("load", None)
         CTX["end"] = True
-        return "Хорошо, без Gemma", False
+        return ("Хорошо, без Gemma" if ru else "Okay, leaving Gemma unloaded"), False
     PENDING.pop("load", None)
-    if re.fullmatch(r"(стоп|ступ|стопе|хватит|замолчи|молчи|тихо|умолкни|помолчи|достаточно)", p):  # Whisper: "Ступ!"
+    if re.fullmatch(r"(стоп|ступ|стопе|хватит|замолчи|молчи|тихо|умолкни|помолчи|достаточно|stop|enough|be quiet|shut up|quiet|hush)", p):
         stop_speaking()
         CTX["end"] = True
-        return "Молчу", False
-    # small talk about the assistant itself: answered here, never searched on the web (a search for
-    # "как дела" once gave "Я Тинка, 26 лет", and the dialog memory then repeated it)
+        return ("Молчу" if ru else "Okay"), False
     if re.fullmatch(r"(а\s+)?(ты\s+)?кто\s+ты(\s+такая)?|(а\s+)?ты\s+кто(\s+такая)?|как\s+тебя\s+зовут|"
-                    r"представься|твоё имя|твое имя", p):
-        name = voice_settings.get("assistant_name") or "Сэйсо"
-        return f"Я {name}, голосовой помощник. Скажи: что ты умеешь", True
+                    r"представься|твоё имя|твое имя|who are you|what is your name|what's your name", p):
+        name = voice_settings.get("assistant_name") or ("Сэйсо" if ru else "SaySo")
+        return (f"Я {name}, голосовой помощник. Скажи: что ты умеешь" if ru
+                else f"I am {name}, your voice assistant. Say: what can you do"), True
     if re.fullmatch(r"(ну\s+)?(а\s+)?(как\s+(у\s+тебя\s+|твои\s+|то\s+и\s+|ты\s+и\s+)?дела|как\s+ты|как\s+жизнь|как\s+поживаешь|что\s+нового)"
-                    r"(\s+у\s+тебя)?", p):
-        return "Всё хорошо, работаю. Чем помочь?", True
-    if FORGET.search(p) and len(p.split()) <= 6:  # "новая тема", "забудь, о чём говорили"
+                    r"(\s+у\s+тебя)?|how are you(?: doing)?|how's it going|what's up", p):
+        return ("Всё хорошо, работаю. Чем помочь?" if ru else "Doing well, ready to help. What do you need?"), True
+    if FORGET.search(p) and len(p.split()) <= 6:
         CTX["forget"] = True
-        return "Хорошо, начнём с чистого листа", True
-    # closers, also chained: "хорошо, спасибо", "всё, пока", "спасибо большое, до свидания". Only when nothing else
-    # is said: "спасибо, а расскажи ещё" goes on
+        return ("Хорошо, начнём с чистого листа" if ru else "Okay, starting fresh"), True
     w = (r"(?:спасибо\w*|благодарю|вс[её]|отбой|пока|ладно|понятно|ок|окей|отлично|большое|огромное|"
-         r"до\s+свидания|до\s+встречи|на\s+этом\s+вс[её])")
-    if re.fullmatch(rf"(?:(?:ну|а|хорошо)[\s,!.]+)?{w}(?:[\s,!.]+{w})*", p):
-        CTX["end"] = True  # closes the conversation (chat mode too) and opens no follow-up window
-        if re.search(r"пока|до\s+свидания|до\s+встречи", p):
-            CTX["forget"] = True  # a farewell also clears the dialog memory
-            return "Пока!", True
-        return ("Пожалуйста" if re.search(r"спасиб|благодар", p) else "Хорошо"), True
+         r"до\s+свидания|до\s+встречи|на\s+этом\s+вс[её]|"
+         r"thanks?|thank\s+you|bye|goodbye|see\s+you|ok|okay|all\s+good|never\s+mind|that'?s\s+all)")
+    if re.fullmatch(rf"(?:(?:ну|а|хорошо|alright|fine|well)[\s,!.]+)?{w}(?:[\s,!.]+{w})*", p):
+        CTX["end"] = True
+        if re.search(r"пока|до\s+свидания|до\s+встречи|\bbye\b|goodbye|see\s+you", p):
+            CTX["forget"] = True
+            return ("Пока!" if ru else "Bye!"), True
+        if re.search(r"спасиб|благодар|thank", p):
+            return ("Пожалуйста" if ru else "You're welcome"), True
+        return ("Хорошо" if ru else "Okay"), True
     if re.search(r"что ты (?:умеешь|можешь)|что умеешь|какие (?:у тебя )?(?:есть )?команды|(?:список|перечень)\w* "
-                 r"команд|перечисли\w*(?: мне)?(?: (?:свои|все|твои))? команды|помощь$|справка$", p):
-        if re.search(r"телеграм|telegram|\bтг\b", p) and re.search(r"отправ|скинь|пришли|перешли|пошли", p):
-            telegram("--message", help_full())
-            return "Отправила список команд в Телеграм", False
+                 r"команд|перечисли\w*(?: мне)?(?: (?:свои|все|твои))? команды|помощь$|справка$|"
+                 r"what can you do|(?:list|show) (?:your )?commands|commands list|\bhelp$", p):
+        if re.search(r"телеграм|telegram|\bтг\b", p) and re.search(r"отправ|скинь|пришли|перешли|пошли|\bsend\b", p):
+            telegram("--message", help_full(ru=ru))
+            return ("Отправила список команд в Телеграм" if ru else "Sent commands list to Telegram"), False
         return help_answer(p), True
     f = FOUND["file"]
-    if (f and time.time() - FOUND["t"] < FOUND_TTL and re.search(r"\bфайл|найденн", p)
-            and re.search(r"\b(?:эт\w*|его|найденн\w*)\b", p)):  # "скопируй найденный файл", "этот файл в тг"
+    if (f and time.time() - FOUND["t"] < FOUND_TTL and re.search(r"\bфайл|найденн|\bfile\b", p)
+            and re.search(r"\b(?:эт\w*|его|найденн\w*|this|that|it|found)\b", p)):
         if not os.path.exists(f):
-            return "Найденного файла уже нет на месте", True
+            return ("Найденного файла уже нет на месте" if ru else "That file is no longer on disk"), True
         CTX.update(meta=True, file=f)
-        if re.search(r"копир", p):
-            rc, out = _ps_out(f"Set-Clipboard -LiteralPath {_q(f)}")  # as a file: pastes in Explorer, Telegram
-            return (f"Скопировала файл {os.path.basename(f)}", False) if rc == 0 else (f"Не скопировала: {out}", True)
+        if re.search(r"копир|copy", p):
+            rc, out = _ps_out(f"Set-Clipboard -LiteralPath {_q(f)}")
+            if ru:
+                return (f"Скопировала файл {os.path.basename(f)}", False) if rc == 0 else (f"Не скопировала: {out}", True)
+            return (f"Copied file {os.path.basename(f)}", False) if rc == 0 else (f"Copy failed: {out}", True)
         if re.search(r"телеграм|telegram|\bтг\b", p):
             if os.path.getsize(f) > TG_LIMIT:
-                return f"Файл {os.path.basename(f)} больше 50 МБ, Телеграм-бот его не примет", True
+                return (f"Файл {os.path.basename(f)} больше 50 МБ, Телеграм-бот его не примет" if ru
+                        else f"{os.path.basename(f)} exceeds the 50 MB Telegram bot limit"), True
             telegram("--file", f, "--message", os.path.basename(f))
-            return f"Отправила в Телеграм: {os.path.basename(f)}", False
-        if re.search(r"открой|запусти", p):
+            return (f"Отправила в Телеграм: {os.path.basename(f)}" if ru else f"Sent to Telegram: {os.path.basename(f)}"), False
+        if re.search(r"открой|запусти|open|launch", p):
             os.startfile(f)
-            return f"Открываю {os.path.basename(f)}", False
-        if re.search(r"покажи|где", p):
+            return (f"Открываю {os.path.basename(f)}" if ru else f"Opening {os.path.basename(f)}"), False
+        if re.search(r"покажи|где|show|where", p):
             subprocess.Popen(["explorer.exe", "/select,", f])
-            return f"{os.path.basename(f)}, в папке {os.path.dirname(f)}", False
+            return (f"{os.path.basename(f)}, в папке {os.path.dirname(f)}" if ru
+                    else f"{os.path.basename(f)}, in folder {os.path.dirname(f)}"), False
     L = last()
     if not L:
         return None
-    if re.match(r"(повтори|ещё раз|еще раз|не расслышал|не услышал|что ты сказала|что-что|не поняла?\b)", p):
+    if re.match(r"(повтори|ещё раз|еще раз|не расслышал|не услышал|что ты сказала|что-что|не поняла?\b|"
+                r"repeat(?: that)?|say(?: that)? again|what did you say)", p):
         CTX["meta"] = True
         return L["a"], True
-    if (re.search(r"(отправ|скинь|пришли|перешли|пошли)\w*", p) and re.search(r"телеграм|telegram|\bтг\b", p)
-            and not re.search(r"скрин|снимок|сделай|фото|файл|скачан", p)):  # "сделай скриншот и отправь" is a new task
+    if (re.search(r"(отправ|скинь|пришли|перешли|пошли|send)\w*", p) and re.search(r"телеграм|telegram|\bтг\b", p)
+            and not re.search(r"скрин|снимок|сделай|фото|файл|скачан|screenshot|photo|file", p)):
         rest = tg_text(p).lower()
-        if not rest or re.match(r"(это|его|её|ее|ответ|результат|курс|погод|прогноз|свой|мне|вс[её])", rest):
-            if L["file"] and os.path.exists(L["file"]) and not re.search(r"ответ|текст", rest):
+        if not rest or re.match(r"(это|его|её|ее|ответ|результат|курс|погод|прогноз|свой|мне|вс[её]|it|this|that|reply|answer)", rest):
+            if L["file"] and os.path.exists(L["file"]) and not re.search(r"ответ|текст|reply|answer", rest):
                 telegram("--file", L["file"], "--message", os.path.basename(L["file"]))
                 CTX["meta"] = True
-                return "Отправила файл в Телеграм", False
+                return ("Отправила файл в Телеграм" if ru else "Sent file to Telegram"), False
             telegram("--message", L["a"])
             CTX["meta"] = True
-            return "Отправила ответ в Телеграм", False
-    if re.match(r"(скопируй|копируй)\w*", p) and re.search(r"\bответ", p):  # bare "скопируй": Ctrl+C (clipboard_route)
+            return ("Отправила ответ в Телеграм" if ru else "Sent reply to Telegram"), False
+    if re.match(r"(скопируй|копируй|copy)\w*", p) and re.search(r"\bответ|\breply\b|\banswer\b", p):
         import pyperclip
         pyperclip.copy(L["a"])
         CTX["meta"] = True
-        return "Скопировала ответ", False
-    if re.match(r"(а\s+)?(подробнее|поподробнее|расскажи (подробнее|больше|ещё|еще)|больше)\b", p):
+        return ("Скопировала ответ" if ru else "Copied reply"), False
+    if re.match(r"(а\s+)?(подробнее|поподробнее|расскажи (подробнее|больше|ещё|еще)|больше|tell me more|more details?)\b", p):
         if L["kind"] == "wiki" and L["query"]:
             text = net_skills.wikipedia(L["query"], sentences=5)
             if text:
                 CTX.update(kind="wiki", query=L["query"])
                 return text, True
         if bare():
-            return NO_COMMAND, False
+            return _no_command(ru), False
         if not gemma_on():
-            return "Подробнее без Gemma не расскажу. Скажи: загрузи Гемму", True
-        return ask_text(f"Предыдущий вопрос: {L['q']}\nТвой ответ: {L['a']}\n"
-                        "Расскажи подробнее, 3-4 коротких предложения."), True
-    m = re.match(r"(?:а|и)\s+(.+)$", p)
+            return ("Подробнее без Gemma не расскажу. Скажи: загрузи Гемму" if ru
+                    else "More details require Gemma. Say: load Gemma"), True
+        prompt = (f"Предыдущий вопрос: {L['q']}\nТвой ответ: {L['a']}\nРасскажи подробнее, 3-4 коротких предложения." if ru
+                  else f"Previous question: {L['q']}\nYour answer: {L['a']}\nExplain in more detail in 3-4 short sentences.")
+        return ask_text(prompt), True
+    m = re.match(r"(?:а|и|and|what about|how about)\s+(.+)$", p)
     if m:
         rest = m.group(1)
         if L["kind"] == "weather":
             CTX["kind"] = "weather"
-            return net_skills.weather("погода " + rest, llm()), True
+            return net_skills.weather(("погода " if ru else "weather ") + rest, llm()), True
         if L["kind"] == "rate":
             CTX["kind"] = "rate"
-            return net_skills.rate("курс " + rest), True
-        if L["kind"] in ("wiki", "web"):  # "а сколько ему лет": search with the previous subject
+            return net_skills.rate(("курс " if ru else "rate ") + rest), True
+        if L["kind"] in ("wiki", "web"):
             CTX["kind"] = "web"
             text = net_skills.web_answer(f"{rest} ({L['q']})", llm_voice())
             if text:
@@ -3405,9 +3739,11 @@ CHAIN_START = (r"(?:яркост|громкост|звук|тдп|tdp|ти ?ди
                r"вентилятор|кулер|буст|boost|турбо|подсветк|экран|ночн|тёмн|темн|светл|дневн|заряд|лимит|огранич|"
                r"шумодав|lossless|громче|тише|блютуз|bluetooth|вай ?фай|wi-?fi|авиа|"
                r"включи|выключи|отключи|открой|закрой|запусти|поставь|сделай|установи|выстави|убавь|прибавь|увеличь|"
-               r"уменьши|верни|сбрось|переключи|смени|сверни|заблокируй|сколько|какая|какой|который)")
-CHAIN_CUT = re.compile(r"\s*[,;.]\s*(?:(?:и|а)\s+)?(?:(?:потом|затем)\s+)?|\s+(?:(?:и|а)\s+)?(?:потом|затем)\s+|\s+и\s+|"
-                       r"(?P<num>(?<=\d)(?:\s*(?:%|процент\w*|ватт\w*|вт|герц\w*|гц|кадр\w*|fps|фпс))?)(?:\s*[,;.])?(?:\s+(?:и|а))?(?:\s+(?:потом|затем))?\s+")
+               r"уменьши|верни|сбрось|переключи|смени|сверни|заблокируй|сколько|какая|какой|который|"
+               r"brightness|volume|sound|power|fans?|refresh|limit|cap|night|dark|light|battery|charge|"
+               r"turn|enable|disable|set|make|open|close|launch|mute|unmute|louder|quieter|brighter|darker|minimize|lock)")
+CHAIN_CUT = re.compile(r"\s*[,;.]\s*(?:(?:и|а|and|then)\s+)?(?:(?:потом|затем|and then|then)\s+)?|\s+(?:(?:и|а|and)\s+)?(?:потом|затем|and then)\s+|\s+(?:и|and|then)\s+|"
+                       r"(?P<num>(?<=\d)(?:\s*(?:%|процент\w*|percent|ватт\w*|watts?|вт|w|герц\w*|hz|hertz|гц|кадр\w*|fps|фпс))?)(?:\s*[,;.])?(?:\s+(?:и|а|and))?(?:\s+(?:потом|затем|then))?\s+")
 
 
 def split_chain(p):
@@ -3416,7 +3752,6 @@ def split_chain(p):
     for m in CHAIN_CUT.finditer(p):
         if m.end() <= start or m.end() >= len(p) or not re.match(CHAIN_START, p[m.end():]):
             continue
-        # a separator is dropped; after a number the cut keeps its unit ("tdp 20 ватт | частота ...")
         piece = p[start:m.end("num") if m.group("num") is not None else m.start()].strip(" ,;.")
         if piece:
             parts.append(piece)
@@ -3426,8 +3761,8 @@ def split_chain(p):
 
 
 def chain_route(text, p):
-    """Run each piece through the no-model routes. Nothing runs unless the first piece is a known command:
-    then the phrase was meant as a list, and a piece that is not understood is named in the answer."""
+    """Run each piece through the no-model routes."""
+    ru = _reply_ru(text)
     parts = split_chain(p)
     if len(parts) < 2:
         return None
@@ -3449,63 +3784,65 @@ def chain_route(text, p):
     log(f"chain: {parts}")
     msg = ". ".join(s.rstrip(" .") for s in said if s)
     if missed:
-        msg += ". Не поняла: " + ", ".join(f"«{m}»" for m in missed)
+        msg += (". Не поняла: " if ru else ". Did not understand: ") + ", ".join(f"«{m}»" for m in missed)
         vocal = True
     return msg, vocal
 
 
 def clipboard_route(p):
-    """By the assistant, in any window: "выдели всё" Ctrl+A, "скопируй" Ctrl+C on what is selected (text or a file in
-    Explorer), "вставь" Ctrl+V, "вырежи" Ctrl+X. "скопируй ответ" copies the last answer (continue_last)."""
-    if re.fullmatch(r"(?:выдели|выделить|выделите) (?:вс\w|весь текст)", p):
+    """By the assistant, in any window: Ctrl+A/C/X/V."""
+    ru = _reply_ru(p)
+    if re.fullmatch(r"(?:выдели|выделить|выделите) (?:вс\w|весь текст)|select all", p):
         _key(0x11, 0x41)
-        return "Выделила всё", False
-    if re.fullmatch(r"(?:скопируй|копируй|скопировать)(?: (?:выделенное|это|выделение))?", p):
+        return ("Выделила всё" if ru else "Selected all"), False
+    if re.fullmatch(r"(?:скопируй|копируй|скопировать)(?: (?:выделенное|это|выделение))?|copy(?: (?:selection|that|this))?", p):
         _key(0x11, 0x43)
-        return "Скопировала", False
-    if re.fullmatch(r"(?:вырежи|вырезать)(?: (?:выделенное|это))?", p):
+        return ("Скопировала" if ru else "Copied"), False
+    if re.fullmatch(r"(?:вырежи|вырезать)(?: (?:выделенное|это))?|cut(?: (?:selection|that|this))?", p):
         _key(0x11, 0x58)
-        return "Вырезала", False
-    if re.fullmatch(r"(?:вставь|вставить|вставь из буфера)", p):
+        return ("Вырезала" if ru else "Cut"), False
+    if re.fullmatch(r"(?:вставь|вставить|вставь из буфера|paste(?: from clipboard)?)", p):
         _key(0x11, 0x56)
-        TYPED.update(hwnd=user32.GetForegroundWindow(), t=time.time(), buf="")  # "отправь" may follow
-        return "Вставила", False
+        TYPED.update(hwnd=user32.GetForegroundWindow(), t=time.time(), buf="")
+        return ("Вставила" if ru else "Pasted"), False
     return None
 
 
 def command_route(p, text):
-    """Everything that needs no model, in order: the user's commands, plugins, built-ins, plugin fallbacks."""
+    """Everything that needs no model, in order."""
+    if not CTX.get("q"):
+        CTX["q"] = text
+    ru = _reply_ru(text)
     hit = usercmd.match(p)
     if hit:
         return usercmd.run(sys.modules[__name__], *hit)
-    # "найди файл клоу амбилайт": a file name may contain any plugin's word (that one turned the LEDs on)
-    if re.search(r"\bфайл", p) and re.match(r"(?:а\s+)?(?:найди|найти|поищи|где|покажи)", p):
+    if re.search(r"\bфайл|\bfile\b", p) and re.match(r"(?:а\s+)?(?:найди|найти|поищи|где|покажи|find|locate|search|show|where)", p):
         return show_file(p)
-    cb = clipboard_route(p)  # select / copy / paste in the focused window
+    cb = clipboard_route(p)
     if cb:
         return cb
-    mu = music_route(p)  # "включи музыку": AIMP minimized, playing (ahead of the open / close app routes)
+    mu = music_route(p)
     if mu:
         return mu
-    vr = voice_route(p)  # "выгрузи голосовую модель" (ahead of the Gemma unload and the open / close routes)
+    vr = voice_route(p)
     if vr:
         return vr
-    nl_ = night_route(p)  # ahead of the open / close app routes
+    nl_ = night_route(p)
     if nl_:
         return nl_
-    th = theme_route(p)  # "тёмная тема" (before the settings route: "тема" there opens Personalization)
+    th = theme_route(p)
     if th:
         return th
-    rd = radio_route(p)  # Wi-Fi / Bluetooth / airplane mode switches (settings pages go on below)
+    rd = radio_route(p)
     if rd:
         return rd
-    pm = power_mode_route(p)  # ahead of Xbox and plugins: "Windows баланс" is not the ClawTweaks "баланс" (15 W)
+    pm = power_mode_route(p)
     if pm:
         return pm
-    xb = xbox_route(p)  # ahead of plugins: ClawTweaks' "режим Xbox" toggle needs its helper running
+    xb = xbox_route(p)
     if xb:
         return xb
-    own = own_app_route(p)  # ahead of plugins: "настройки подсветки" must not switch the LEDs on
+    own = own_app_route(p)
     if own:
         return own
     return plugins.route("before", p, text) or fast_route(p) or plugins.route("after", p, text)
@@ -3515,102 +3852,110 @@ def handle(text, dry=False):
     _HGEN[0] += 1
     _TL.gen = _HGEN[0]
     p = text.lower().strip(" .!?,")
+    ru = _reply_ru(text)
     t0 = time.time()
     CTX.clear()
-    CTX["t0"] = t0  # a file found from here on opens the follow-up window (_finish)
-    CTX["q"] = text  # for the dialog memory (report)
+    CTX["t0"] = t0
+    CTX["q"] = text
     EARLY.clear()
     if not dry:
         try:
-            typed = typing_route(text, p)  # before the cut-off guard: a bare "отправь" means Enter here
+            typed = typing_route(text, p)
         except Exception as e:
-            typed = (f"Не получилось: {e}", True)
+            typed = (f"{'Не получилось' if ru else 'Failed'}: {e}", True)
         if typed:
             report(typed[0], vocal=typed[1])
-            CTX["meta"] = True  # typing does not replace the last spoken answer
+            CTX["meta"] = True
             _finish(text, typed[0])
             return
-    said = SPOKEN.get("text", "")  # self-echo: its own (maybe cut) voice from the speakers, not a command
-    norm = lambda t: re.sub(r"gemma|(?:дж|г)[еиэ]м+а", "гемма", t)  # Whisper hears "Gemma" as Гимма/Джемма
-    # only while the voice can still be heard (its reading time + 3 s), and a number it did not say is the user's
-    # own ("громкость 20" right after "громкость 70 процентов" was dropped as echo and left the card hanging)
+    said = SPOKEN.get("text", "")
+    norm = lambda t: re.sub(r"gemma|(?:дж|г)[еиэ]м+а", "гемма", t)
     if not dry and said and time.time() - SPOKEN.get("t", 0) < speech_ms(said) / 1000 + 3 and len(p) >= 8 \
             and set(re.findall(r"\d+", p)) <= set(re.findall(r"\d+", said)) \
             and difflib.SequenceMatcher(None, norm(p), norm(said)[:len(p) + 4]).ratio() > 0.7:
         log(f"ignored self-echo: {text!r}")
-        overlay("hide")  # the "«...»" card of command() must not wait for an answer that never comes
+        overlay("hide")
         return
-    if not dry and len(p.split()) == 1 and re.search(r"ключ|откр|закр|запуст|отправ|покаж|найди", p):
-        report("Не поняла, что именно", vocal=True)  # a cut-off command ("выключаем."): Gemma would only guess
+    if not dry and len(p.split()) == 1 and re.search(r"ключ|откр|закр|запуст|отправ|покаж|найди|^(?:open|close|launch|send|show|find)$", p):
+        report("Не поняла, что именно" if ru else "I didn't catch what you meant", vocal=True)
         _finish(text, None)
         return
     try:
         if not dry:
             fast = dialog_route(p) or chat_route(text, p) or chain_route(text, p) or command_route(p, text) or continue_last(p)
             if fast:
-                if CTX.get("end"):  # "пока", "стоп", "спасибо": the conversation is over too
+                if CTX.get("end"):
                     CHAT["on"] = False
-                if CTX.get("forget"):  # "пока", "новая тема": and forgotten
+                if CTX.get("forget"):
                     CHAT["history"] = []
                 report(fast[0], vocal=fast[1], command=True)
                 log(f"done (fast) in {time.time() - t0:.1f}s")
                 _finish(text, fast[0])
                 return
-        if bare():  # on purpose: a short silent card, no offer to load a model
-            report(NO_COMMAND, vocal=False)
+        if bare():
+            report(_no_command(ru), vocal=False)
             _finish(text, None)
             return
-        if not gemma_on():  # no model: no guessing
-            if provider() == "npu" and voice_settings.gemma_dir():  # unloaded: offer to load ("да" loads it)
+        if not gemma_on():
+            if provider() == "npu" and voice_settings.gemma_dir():
                 PENDING["load"] = time.time() + 20
-                report("Без Gemma это не умею. Загрузить её?", vocal=True)
+                report("Без Gemma это не умею. Загрузить её?" if ru else "That requires Gemma. Load it now?", vocal=True)
             else:
-                report("Это я умею только с языковой моделью. Её можно подключить в настройках, вкладка «Помощник»",
-                       vocal=True)
+                report(("Это я умею только с языковой моделью. Её можно подключить в настройках, вкладка «Помощник»" if ru
+                        else "That requires a language model. Configure one in Settings > Assistant"), vocal=True)
             _finish(text, None)
             return
         plan = ask_gemma(text)
         tool, args = plan.get("tool", "answer"), plan.get("args") or {}
-        say = russian(str(plan.get("say") or ""))
+        say = russian(str(plan.get("say") or ""), allow_en=not ru)
         if dry:
             print(f"{text!r} -> {tool} {args} say={say!r}")
             return plan
         result, vocal = run_tool(tool, args, text)
-        if result is None:  # answer: Gemma must not pretend an action happened
-            if not say or re.match(r"(?i)(?:я\s+)?(?:не\s+знаю|не\s+понимаю|не\s+поняла)\W*$", say):
-                # the tool prompt gave up. A real question goes to the conversation model; a fragment gets
-                # an honest ask-back (on fragments the small model only produces noise like "2540.")
+        if result is None:
+            if not say or re.match(r"(?i)(?:(?:я\s+)?(?:не\s+знаю|не\s+понимаю|не\s+поняла)|(?:i\s+)?(?:don'?t|do\s+not)\s+(?:know|understand))\W*$", say):
                 if len(p.split()) >= 3:
-                    say, vocal = chat_reply(text)  # its first sentence is already being said (EARLY)
+                    say, vocal = chat_reply(text)
                 else:
                     L = last()
-                    say = (f"Не поняла «{text.strip(' .')}». Если это к команде «{L['q']}», скажи её целиком"
-                           if L and time.time() - L["t"] < CONTINUE_SEC else
-                           f"Не поняла «{text.strip(' .')}». Скажи иначе или «давай поговорим»")
+                    if ru:
+                        say = (f"Не поняла «{text.strip(' .')}». Если это к команде «{L['q']}», скажи её целиком"
+                               if L and time.time() - L["t"] < CONTINUE_SEC else
+                               f"Не поняла «{text.strip(' .')}». Скажи иначе или «давай поговорим»")
+                    else:
+                        say = (f"I didn't catch '{text.strip(' .')}'. Say the full command if continuing '{L['q']}'"
+                               if L and time.time() - L["t"] < CONTINUE_SEC else
+                               f"I didn't catch '{text.strip(' .')}'. Try rephrasing or say 'let's chat'")
                     vocal = True
-            elif CLAIMS.search(say) and re.search(r"\b(включи|выключи|открой|закрой|сделай|поставь)", p):
-                say = "Это я пока не умею"
+            elif CLAIMS.search(say) and re.search(r"\b(включи|выключи|открой|закрой|сделай|поставь|turn on|turn off|enable|disable|open|close|set)", p):
+                say = "Это я пока не умею" if ru else "I cannot do that yet"
             result = say
         report(result, vocal=vocal, command=True)
         _finish(text, result)
     except Exception as e:
-        if isinstance(e, urllib.error.HTTPError) and e.code == 429:  # the cloud model's free quota
-            report("Лимит запросов к модели исчерпан, попробуй через минуту", ok=False, vocal=True)
+        if isinstance(e, urllib.error.HTTPError) and e.code == 429:
+            report(("Лимит запросов к модели исчерпан, попробуй через минуту" if ru
+                    else "Model rate limit reached, try again in a minute"), ok=False, vocal=True)
         elif isinstance(e, urllib.error.HTTPError) and e.code in (401, 403):
-            report("Модель не приняла ключ API, проверь его в настройках", ok=False, vocal=True)
+            report(("Модель не приняла ключ API, проверь его в настройках" if ru
+                    else "Invalid model API key, check Settings > Assistant"), ok=False, vocal=True)
         else:
-            report(f"Не получилось: {e}", ok=False)
+            report(f"{'Не получилось' if ru else 'Failed'}: {e}", ok=False)
         _finish(text, None)
     log(f"done in {time.time() - t0:.1f}s")
 
 
+def write_commands_help():
+    try:
+        with open(HELP_FILE, "w", encoding="utf-8") as _f:
+            _f.write(help_full())
+    except OSError:
+        pass
+
+
 plugins.load(sys.modules[__name__])
 usercmd.ensure_example()
-try:
-    with open(HELP_FILE, "w", encoding="utf-8") as _f:
-        _f.write(help_full())
-except OSError:
-    pass
+write_commands_help()
 
 
 def watched_files():

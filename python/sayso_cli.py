@@ -95,14 +95,16 @@ def remove(key):
         if not d:
             return {"ok": True}
         if voice_settings.get("llm").get("provider") == "npu":
-            raise RuntimeError("Gemma выбрана на вкладке «Помощник»: сначала выберите там другой вариант")
+            raise RuntimeError(voice_settings.T("Gemma выбрана на вкладке «Помощник»: сначала выберите там другой вариант",
+                                               "Gemma is active on the Assistant tab: select another option there first"))
         shutil.rmtree(d)
         return {"ok": True}
     if key not in voice_settings.WHISPER:
         raise RuntimeError(f"unknown model {key!r}")
     d = voice_settings.whisper_dir(key)
     if os.path.basename(d) == active_model():
-        raise RuntimeError("эта модель сейчас распознаёт речь: сначала выберите другую")
+        raise RuntimeError(voice_settings.T("эта модель сейчас распознаёт речь: сначала выберите другую",
+                                           "this speech model is currently active: switch to another one first"))
     if os.path.isdir(d):
         shutil.rmtree(d)
     cache = os.path.join(HERE, "npu_cache", os.path.basename(d))
@@ -131,7 +133,7 @@ def tts_install(device="cpu"):
             r = subprocess.run([base, "-m", "venv", os.path.join(d, ".venv")], capture_output=True, text=True,
                                creationflags=0x08000000)
             if r.returncode:
-                raise RuntimeError("не создалось окружение голоса: " + (r.stderr or r.stdout).strip()[-300:])
+                raise RuntimeError(voice_settings.T("не создалось окружение голоса: ", "failed to create voice venv: ") + (r.stderr or r.stdout).strip()[-300:])
         uv = shutil.which("uv") or os.path.join(HERE, "tools", "uv.exe")
         index = "https://download.pytorch.org/whl/" + ("cu126" if device == "cuda" else "cpu")
 
@@ -140,14 +142,14 @@ def tts_install(device="cpu"):
                    [venv_py, "-m", "pip", "install", "--disable-pip-version-check", "-q"]) + list(extra) + list(pkgs)
             r = subprocess.run(cmd, capture_output=True, text=True, creationflags=0x08000000)
             if r.returncode:
-                raise RuntimeError("не установились пакеты голоса: " + (r.stderr or r.stdout).strip()[-300:])
+                raise RuntimeError(voice_settings.T("не установились пакеты голоса: ", "failed to install voice packages: ") + (r.stderr or r.stdout).strip()[-300:])
         pip("torch", extra=("--index-url", index))
         pip("silero", "omegaconf", "scipy", "num2words", "numpy")
         # the model: one load in the venv downloads it into tts\models and proves it works
         r = subprocess.run([venv_py, "-c", "import sys; sys.argv=['x','cpu']; import tts_server as t; t.load('cpu')"],
                            cwd=HERE, capture_output=True, text=True, creationflags=0x08000000, timeout=900)
         if r.returncode:
-            raise RuntimeError("модель голоса не загрузилась: " + (r.stderr or r.stdout).strip()[-300:])
+            raise RuntimeError(voice_settings.T("модель голоса не загрузилась: ", "failed to load voice model: ") + (r.stderr or r.stdout).strip()[-300:])
         with open(os.path.join(d, "installed.txt"), "w", encoding="ascii") as f:
             f.write(device)
         return {"ok": True}
@@ -197,24 +199,27 @@ def gemma_download(token):
     (the user accepted Google's license on the model page). The token is used once and not stored."""
     import importlib.util, subprocess
     if not token:
-        raise RuntimeError("вставьте токен Hugging Face")
+        raise RuntimeError(voice_settings.T("вставьте токен Hugging Face", "paste your Hugging Face token"))
     if not all(importlib.util.find_spec(m) for m in ("fastapi", "uvicorn", "pydantic")):
         req = os.path.join(HERE, "requirements-npu.txt")
         r = subprocess.run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "-q", "-r", req],
                            capture_output=True, text=True)
         if r.returncode:
-            raise RuntimeError("не установились пакеты сервера: " + (r.stderr or r.stdout).strip()[-300:])
+            raise RuntimeError(voice_settings.T("не установились пакеты сервера: ", "failed to install server packages: ") + (r.stderr or r.stdout).strip()[-300:])
     dest = os.path.join(HERE, voice_settings.GEMMA_REPO.split("/")[1])
     try:
         snapshot_watched(voice_settings.GEMMA_REPO, dest, "gemma", 3300, token=token)  # resumes a partial download
     except FetchError as e:
         if e.kind == "GatedRepoError":  # (also what a wrong token gets: the gated files answer 401 as "no access")
-            raise RuntimeError("нет доступа: проверьте токен и примите лицензию Gemma на странице модели тем же аккаунтом")
+            raise RuntimeError(voice_settings.T(
+                "нет доступа: проверьте токен и примите лицензию Gemma на странице модели тем же аккаунтом",
+                "access denied: check your token and accept the Gemma license on its model page with the same account"))
         if e.status == 401:
-            raise RuntimeError("токен не подошёл")
+            raise RuntimeError(voice_settings.T("токен не подошёл", "invalid token"))
         raise
     if not voice_settings.gemma_dir():
-        raise RuntimeError("модель скачалась не полностью, запустите загрузку ещё раз")
+        raise RuntimeError(voice_settings.T("модель скачалась не полностью, запустите загрузку ещё раз",
+                                           "model download is incomplete, run download again"))
     return {"model": dest}
 
 
@@ -269,8 +274,10 @@ def _dir_bytes(d):
 PROGRESS_FILE = os.path.join(HERE, "download_progress.json")  # read by the installer and Settings while a model downloads
 
 
-SLOW = ("модель качается слишком медленно: huggingface.co почти не отдаёт файлы. Возможно, для скачивания "
-        "потребуется VPN. Запустите загрузку ещё раз, скачанное сохранится")
+SLOW = (
+    "модель качается слишком медленно: huggingface.co почти не отдаёт файлы. Возможно, для скачивания "
+    "потребуется VPN. Запустите загрузку ещё раз, скачанное сохранится",
+    "model download stalled: huggingface.co is responding too slowly. A VPN may be required; retry to resume.")
 
 
 def snapshot_watched(repo, dest, key="", total_mb=0, token=None, window=90, min_rate=30_000):
@@ -282,7 +289,7 @@ def snapshot_watched(repo, dest, key="", total_mb=0, token=None, window=90, min_
     try:
         res = _fetch_watched(repo, dest, "https://huggingface.co", token, key, total_mb, window, min_rate)
         if res == "slow":
-            raise RuntimeError(SLOW)
+            raise RuntimeError(voice_settings.T(*SLOW))
         if res is not None:
             raise res
     finally:
@@ -320,7 +327,8 @@ def _fetch_watched(repo, dest, endpoint, token, key, total_mb, window, min_rate)
     try:
         res = json.loads(p.stdout.read().decode("utf-8").strip().splitlines()[-1])
     except (ValueError, IndexError):
-        return FetchError(f"загрузка оборвалась (код {p.returncode})")
+        return FetchError(voice_settings.T(f"загрузка оборвалась (код {p.returncode})",
+                                           f"download aborted (code {p.returncode})"))
     return None if res.get("ok") else FetchError(res.get("error", ""), res.get("kind", ""), res.get("status", 0))
 
 
@@ -409,7 +417,8 @@ def main(argv):
             return out({"chat_id": chat, "name": name})
         if cmd == "tg-test":
             import tg
-            tg.send_message("SaySo: проверка связи. Всё работает 👍")
+            tg.send_message(voice_settings.T("SaySo: проверка связи. Всё работает 👍",
+                                             "SaySo: test message. Everything works 👍"))
             return out({"ok": True})
         if cmd == "secret":
             voice_settings.set_secret(args[0], sys.stdin.read().strip())
@@ -421,15 +430,21 @@ def main(argv):
             import commands
             hit = commands.match(" ".join(args).lower())
             return out({"command": hit[0] if hit else None, "tail": hit[1] if hit else ""})
+        if cmd == "help-gen":
+            import gemma_agent as g
+            g.write_commands_help()
+            return out({"ok": True})
         if cmd == "llm-test":  # the model chosen in Settings answers a short prompt
             import time, urllib.request
             import gemma_agent as g
             if g.provider() == "none":
-                return out({"error": "выбрано «Без модели»"})
+                return out({"error": voice_settings.T("выбрано «Без модели»", "'No model' is selected")})
             if not g.gemma_on():
-                return out({"error": "Gemma выгружена: включите её на вкладке «Основное»"})
+                return out({"error": voice_settings.T("Gemma выгружена: включите её на вкладке «Основное»",
+                                                      "Gemma is unloaded: enable it on the General tab")})
             t0 = time.time()
-            body = {"messages": [{"role": "user", "content": "Ответь одним словом: работает"}], "max_tokens": 10,
+            prompt = voice_settings.T("Ответь одним словом: работает", "Reply with one word: ok")
+            body = {"messages": [{"role": "user", "content": prompt}], "max_tokens": 10,
                     "temperature": 0}
             with urllib.request.urlopen(g.llm_request(body), timeout=90) as r:
                 text = json.load(r)["choices"][0]["message"]["content"].strip()

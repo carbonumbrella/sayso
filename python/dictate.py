@@ -385,9 +385,11 @@ def mic_denied():
 def mic_failed(e, where="mic"):
     """A mic that does not open must not kill dictation: log it, show why on the card, the caller gives up."""
     print(f"{where} unavailable: {e}", flush=True)
-    ov("info", "Доступ к микрофону выключен: Параметры Windows, Конфиденциальность, Микрофон." if mic_denied()
-       else "Микрофон не открылся: он подключён и выбран в настройках SaySo (вкладка «Голос»)?",
-       "Микрофон", 8000)
+    msg = _vs.T("Доступ к микрофону выключен: Параметры Windows, Конфиденциальность, Микрофон.",
+                "Microphone access is denied in Windows Settings > Privacy > Microphone.") if mic_denied() \
+        else _vs.T("Микрофон не открылся: он подключён и выбран в настройках SaySo (вкладка «Звук и голос»)?",
+                   "Microphone failed to open: is it connected and selected in SaySo Settings (Sound & Voice)?")
+    ov("info", msg, _vs.T("Микрофон", "Microphone"), 8000)
 
 
 MIC_EXE = os.path.join(HERE, "mic_capture", "mic_capture.exe")
@@ -551,7 +553,9 @@ def paste(text):
 TAIL_JUNK = re.compile(r"\s*(?:(?:Редактор|Корректор|Автор)\w*\s+субтитр\w*|Субтитр\w*)"
                        r"(?i:\s+(?:субтитр\w*|сделал\w*|создавал\w*|подогнал\w*|редактор\w*|корректор\w*|"
                        r"\w\.\s?\w+|[a-z]\w*|\w{1,2}))*\W*$|"  # "\w{1,2}": the cut-off "Субтитры в"
-                       r"\s*(?i:продолжение следует|спасибо за просмотр|подписывайтесь на канал)\W*$")
+                       r"\s*(?i:продолжение следует|спасибо за просмотр|подписывайтесь на канал|"
+                       r"thanks? for watching|thank you for watching|please subscribe|subscribe to (?:my|the) channel|"
+                       r"subtitles by .*|captioned by .*|amara\.org)\W*$")
 
 
 def is_silence_or_noise(text, audio=None, wake_gate=False):
@@ -578,7 +582,9 @@ def is_silence_or_noise(text, audio=None, wake_gate=False):
         r'^спасибо\s+за\s+просмотр',
         r'^трансляция\s*$',
         r'^подпишись\s*$',
-        r'^[\[(]?(музыка|аплодисменты|смех|тишина)[\])]?\W*$',
+        r'^(?:thanks?|thank you)\s+for\s+watching\W*$',
+        r'^(?:please\s+)?subscribe\W*$',
+        r'^[\[(]?(музыка|аплодисменты|смех|тишина|music|applause|laughter|silence)[\])]?\W*$',
         r'^[\[(]?(\w+(ая|яя)\s+){1,2}музыка[\])]?\W*$',  # "БОДРАЯ МУЗЫКА", "[спокойная музыка]"
         r'^(\w)\1{4,}\W*$',                     # "Ммммм...", "Ооооо"
     ]
@@ -590,8 +596,8 @@ def is_silence_or_noise(text, audio=None, wake_gate=False):
     # Whisper small invents a lone word ("Счастье.") on a short, nearly empty press: drop those words
     # only for short clips, so a real word in longer dictation is kept
     short = audio is not None and len(audio) < RATE * 1.5
-    # ("спасибо", "пока", "всё" are real short commands: they end the conversation, never filter them)
-    return short and bool(re.fullmatch(r'(сч[ае]стье|угу|ага|ну|хм+)\W*', t))
+    # ("спасибо"/"thanks", "пока"/"bye", "всё"/"okay" are real short commands: never filter them)
+    return short and bool(re.fullmatch(r'(сч[ае]стье|угу|ага|ну|хм+|uh+|um+|hmm+|mhm)\W*', t))
 
 
 def speech_to_text(audio, quiet=False, wake_gate=None):
@@ -601,8 +607,12 @@ def speech_to_text(audio, quiet=False, wake_gate=None):
     if len(audio) < RATE * 0.3:
         return ""
     kw = {"task": "transcribe"}
-    if LANG:
-        kw["language"] = LANG
+    lang_code = os.environ.get("DICTATE_LANG")
+    if lang_code is None:
+        s_l = _vs.get("language") or "ru"
+        lang_code = "" if s_l == "auto" else f"<|{s_l}|>"
+    if lang_code:
+        kw["language"] = lang_code
     t = time.time()
     with whisper_lock:
         text = pipe.generate(audio.tolist(), **kw).texts[0].strip()
@@ -668,31 +678,35 @@ def transcribe(audio, m, held=0.0):
         # not typed
         edited = a.edit_route(text, dictation=True)
         if edited:
-            ov("ok", edited, "Диктовка", 1200)
+            ov("ok", edited, _vs.T("Диктовка", "Dictation"), 1200)
             print(f"[edit] {edited}", flush=True)
             return
         text = a.shape_dictation(text)
-        ov("info", text, "Диктовка", 1800)
+        ov("info", text, _vs.T("Диктовка", "Dictation"), 1800)
         paste(text + " ")
 
 
 LISTEN_OFF = re.compile(r"(?:выключи|отключи|останови|прекрати|выруби|отмени)\w*\s+(?:режим\s+)?"
-                        r"(?:прослуш|слушан|слушать|подслуш)|не\s+слушай|хватит\s+слушать", re.I)
+                        r"(?:прослуш|слушан|слушать|подслуш)|не\s+слушай|хватит\s+слушать|"
+                        r"(?:turn\s+off|disable|stop)\s+(?:wake\s+)?listening|stop\s+listening|don'?t\s+listen", re.I)
 LISTEN_ON = re.compile(r"(?:включи|запусти|начни|вруби|верни)\w*\s+(?:режим\s+)?(?:прослуш|слушан|слушать)"
-                       r"|слушай\s+(?:меня|постоянно|всегда)", re.I)
+                       r"|слушай\s+(?:меня|постоянно|всегда)|"
+                       r"(?:turn\s+on|enable|start|resume)\s+(?:wake\s+)?listening|listen\s+(?:to\s+me|always)", re.I)
 
 
-def set_listening(on):
+def set_listening(on, phrase=""):
     global listening
     listening = on
     with open(LISTEN_FILE, "w") as f:
         f.write("1" if on else "0")
+    s_l = _vs.get("language") or "ru"
+    ru = (s_l == "ru") if s_l in ("ru", "en") else (bool(re.search(r"[а-яё]", phrase, re.I)) if phrase else _vs.ui_lang() == "ru")
     if not on:
-        msg = "Слушание выключено. Зови кнопкой."
+        msg = "Слушание выключено. Зови кнопкой." if ru else "Wake listening disabled. Use the hotkey."
     elif on_ac():
-        msg = f"Слушаю. Зови: {assistant_title()}."
+        msg = f"Слушаю. Зови: {assistant_title()}." if ru else f"Listening. Call me {assistant_title()}."
     else:
-        msg = "Слушание включено, заработает от зарядки."
+        msg = "Слушание включено, заработает от зарядки." if ru else "Wake listening enabled (active on AC or Always mode)."
     print(f"listening {'on' if on else 'off'}", flush=True)
     agent().report(msg, vocal=True)
 
@@ -753,9 +767,9 @@ def command(text):
     rest goes to the agent. The speakers stay quieter: the answer and the follow-up window come next."""
     ov("think", f"«{text}»")
     if LISTEN_OFF.search(text):
-        set_listening(False)
+        set_listening(False, text)
     elif LISTEN_ON.search(text):
-        set_listening(True)
+        set_listening(True, text)
     else:
         agent().handle_async(text)
 
@@ -813,8 +827,9 @@ def wake_active():
         ((listening and mic_ready() == "always") or in_followup(31) or barge)
 
 
-barge = False           # the TTS voice is talking: "стоп" said over it cuts it
-STOP_WORDS = re.compile(r"\b(стоп|ступ|хватит|замолчи|молчи|умолкни|помолчи|достаточно|тихо)\b")
+barge = False           # the TTS voice is talking: "стоп"/"stop" said over it cuts it
+STOP_WORDS = re.compile(r"\b(стоп|ступ|хватит|замолчи|молчи|умолкни|помолчи|достаточно|тихо|"
+                        r"stop|shut up|be quiet|enough|quiet|hush|cancel)\b")
 
 
 def on_speaking(on):
@@ -852,7 +867,7 @@ def barge_text(text):
 
 def followup_stop(text):
     """A bare stop word heard by the rolling check inside a follow-up phrase: close the window now."""
-    if not re.fullmatch(r"\W*(стоп|хватит|отмена|достаточно|замолчи|молчи)\W*", text.lower()):
+    if not re.fullmatch(r"\W*(стоп|хватит|отмена|достаточно|замолчи|молчи|stop|cancel|enough|shut up|quiet|be quiet)\W*", text.lower()):
         return False
     print(f"[wake] stop in the follow-up window: {text}", flush=True)
     quiet_after_command()
@@ -964,7 +979,7 @@ def _hold_confirmed(sid):
             return
         tap_pending = False
     beep(BEEP_START)
-    ov("listen", "Слушаю…", "Диктовка")
+    ov("listen", _vs.T("Слушаю…", "Listening…"), _vs.T("Диктовка", "Dictation"))
 
 
 _down_at = 0.0  # the last press, for the key up line in the log
@@ -974,7 +989,8 @@ def start(m="paste"):
     global recording, chunks, session, mode, tap_pending, _down_at
     _down_at = time.time()
     if m == "agent" and not _vs.assistant_on():  # dictation-only install: the command button has nothing to run
-        ov("info", "Установлена только диктовка. Помощника включают в настройках SaySo", None, 4000)
+        ov("info", _vs.T("Установлена только диктовка. Помощника включают в настройках SaySo",
+                         "Dictation-only mode. Enable the Assistant in SaySo Settings"), None, 4000)
         return
     if m == "agent":  # Gemma button is a tap: open the 6 s listening window, no hold needed
         threading.Thread(target=lambda: (agent().cancel_running(), agent().stop_speaking()), daemon=True).start()
@@ -1004,7 +1020,8 @@ def start(m="paste"):
             beep(BEEP_START)  # after the mic is live, so the beep means "speak now"
         # the card at once, also in the one-button mode: recording runs from the press, waiting for it lost words
         # one-button press: the assistant's name until it is known (a tap turns into the command window, a hold into "Диктовка")
-        ov("listen", "Слушаю…", None if tap_pending or m == "agent" else "Диктовка")  # None: the assistant's name
+        ov("listen", _vs.T("Слушаю…", "Listening…"),
+           None if tap_pending or m == "agent" else _vs.T("Диктовка", "Dictation"))  # None: the assistant's name
         duck(MAX_SEC + 5)
         # pressing talks over the voice, also over an answer still being prepared (it would start speaking later)
         threading.Thread(target=lambda: (agent().cancel_running(), agent().stop_speaking()), daemon=True).start()
@@ -1041,7 +1058,8 @@ def stop():
         return
     unduck()
     beep(BEEP_STOP)
-    ov("think", "Распознаю…", None if mode == "agent" else "Диктовка")
+    ov("think", _vs.T("Распознаю…", "Transcribing…"),
+       None if mode == "agent" else _vs.T("Диктовка", "Dictation"))
     threading.Thread(target=transcribe, args=(audio, mode, time.time() - _down_at), daemon=True).start()
 
 
@@ -1156,7 +1174,7 @@ try:
     wake_listener = wake.WakeListener(os.path.join(HERE, "silero_vad.onnx"),
                                       transcribe=lambda a: speech_to_text(a, quiet=True), on_command=command,
                                       active=wake_active,
-                                      beep=lambda: (beep(BEEP_START), ov("listen", "Слушаю…"), duck(25),
+                                      beep=lambda: (beep(BEEP_START), ov("listen", _vs.T("Слушаю…", "Listening…")), duck(25),
                                                     threading.Thread(target=lambda: agent().stop_speaking(),
                                                                      daemon=True).start()),
                                       log=lambda m: print(m, flush=True), on_barge=barge_text, on_stop=followup_stop)
@@ -1186,7 +1204,8 @@ def claw_profiles_worker():
         try:
             game = claw_buttons.fill_new_game_profiles(lambda m: print(m, flush=True))
             if game:
-                ov("info", f"Кнопки M1 и M2 добавлены в профиль геймпада игры {game}", "ClawTweaks", 5000)
+                ov("info", _vs.T(f"Кнопки M1 и M2 добавлены в профиль геймпада игры {game}",
+                                 f"M1 and M2 buttons mapped in {game}'s gamepad profile"), "ClawTweaks", 5000)
         except Exception as e:
             print(f"claw buttons: {e!r}", flush=True)
 

@@ -75,8 +75,9 @@ $n = { param($name) $w.FindName($name) }
 (& $n 'Title').Text = $a.title
 (& $n 'Msg').Text = $a.message
 if ($a.detail) { (& $n 'Detail').Text = $a.detail } else { (& $n 'DetailBox').Visibility = 'Collapsed' }
-(& $n 'Yes').Content = if ($a.ok) { $a.ok } else { 'Выполнить' }
-(& $n 'No').Content = if ($a.cancel) { $a.cancel } else { 'Отмена' }
+$isRu = if ($a.lang) { $a.lang -eq 'ru' } else { (Get-UICulture).TwoLetterISOLanguageName -eq 'ru' }
+(& $n 'Yes').Content = if ($a.ok) { $a.ok } elseif ($isRu) { 'Выполнить' } else { 'Run' }
+(& $n 'No').Content = if ($a.cancel) { $a.cancel } elseif ($isRu) { 'Отмена' } else { 'Cancel' }
 
 $script:result = 1
 $close = { param($r) $script:result = $r; $w.Close() }
@@ -93,11 +94,12 @@ $bar = & $n 'Bar'; $hint = & $n 'Hint'
 $start = Get-Date
 $timer = New-Object Windows.Threading.DispatcherTimer
 $timer.Interval = [TimeSpan]::FromMilliseconds(50)
+$hintFmt = if ($isRu) { "Enter или A: выполнить   Esc или B: отмена   Автоотмена через {0:N0} с" } else { "Enter or A: run   Esc or B: cancel   Auto-cancel in {0:N0} s" }
 $timer.Add_Tick({
     $left = $timeout - ((Get-Date) - $start).TotalSeconds
     if ($left -le 0) { $timer.Stop(); & $close 1; return }
     $bar.Width = [Math]::Max(0, 462 * $left / $timeout)
-    $hint.Text = "Enter или A: выполнить   Esc или B: отмена   Автоотмена через {0:N0} с" -f [Math]::Ceiling($left)
+    $hint.Text = $hintFmt -f [Math]::Ceiling($left)
 })
 $w.Add_ContentRendered({
     $w.Activate() | Out-Null
@@ -107,7 +109,7 @@ $w.Add_ContentRendered({
 })
 if ($Preview) {
     # Render to PNG without showing the window (for visual checks).
-    $hint.Text = "Enter или A: выполнить   Esc или B: отмена   Автоотмена через $timeout с"
+    $hint.Text = $hintFmt -f $timeout
     $bar.Width = 462 * 0.7
     $root = $w.Content; $w.Content = $null
     $holder = New-Object Windows.Controls.Border; $holder.Background = [Windows.Media.Brushes]::DimGray

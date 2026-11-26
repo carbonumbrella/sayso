@@ -10,17 +10,26 @@ import onnxruntime as ort
 
 import voice_settings
 
-GREETING = r"(?:привет\w*|эй|окей|ok|хей|hey|hi)"
+GREETING = r"(?:привет\w*|эй|окей|ok|okay|хей|hey|hi|hello)"
 # Whisper: Гима, Гимма, Джемма; over music also Гемба, Генба, Гимба, Гембат, Генбасс, Емма (heard on the Claw 2026-11-03)
 GEMMA = (r"(?:г|дж|дэ)[еэиы][мн]+б?[аеуыи][тс]*|[еэ]мм[аеуыи]|гам+[аеу]|(?:g|j|dj)[eiy]m+a")
 _wake = {"key": None, "re": None}
 
 
 def wake_re():
-    """'[привет,] <name>, <command>' at the start of a phrase. The name and the spellings Whisper produces
+    """'[привет/hey,] <name>, <command>' at the start of a phrase. The name and the spellings Whisper produces
     for it come from the settings (assistant_name + wake_names, later filled by the name trainer)."""
     names = [voice_settings.get("assistant_name") or ""] + list(voice_settings.get("wake_names") or [])
-    key = tuple(n.lower().strip() for n in names if n and n.strip())
+    key_list = []
+    for n in names:
+        low = n.lower().strip()
+        if low and low not in key_list:
+            key_list.append(low)
+    if any(n in key_list for n in ("сэйсо", "сейсо", "sayso")):
+        for v in ("sayso", "say so", "seiso", "say-so", "сэйсо"):
+            if v not in key_list:
+                key_list.append(v)
+    key = tuple(key_list)
     if key != _wake["key"]:
         # е, э and ё count as one letter: Whisper writes the same "Сэйса" as "Сейса" from one try to the next
         alts = [re.escape(n.replace("ё", "е").replace("э", "е")).replace("\\ ", "[\\s-]*").replace("\\-", "[\\s-]*")
@@ -39,7 +48,8 @@ END_CHUNKS, MIN_CHUNKS, MAX_CHUNKS = 14, 12, 470   # 0.45 s silence (was 0.6), 0
 # a follow-up phrase is sent 0.6 s after its end: speech that goes on by then is the same reply ("..., эпизод 4.
 # Кто такой Люк Скайуокер?" ran as two commands at once and both answers talked over each other, 2026-11-08)
 MERGE_CHUNKS = 38  # 1.2 s: room to breathe mid-reply (0.6 s cut replies in two, 2 s felt slow; user 2026-11-08)
-QUICK_STOP = re.compile(r"\W*(?:стоп|хватит|отмена|отмени|достаточно|замолчи|молчи)\W*", re.I)
+QUICK_STOP = re.compile(
+    r"\W*(?:стоп|хватит|отмена|отмени|достаточно|замолчи|молчи|stop|cancel|enough|shut up|quiet|be quiet)\W*", re.I)
 FOLLOW_MAX_CHUNKS = 940  # 30 s: a phrase to the assistant in a follow-up window (chat) can be long
 FOLLOW_UP_SEC = 6
 # Noise vs speech. Silero gives a voice 0.9+, steady noise (an open window, a fan) hovers around 0.3-0.6 and kept

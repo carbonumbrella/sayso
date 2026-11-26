@@ -78,12 +78,30 @@ def assistant_on():
     return get("assistant") is not False
 
 
+def os_lang():
+    try:
+        import ctypes
+        return "ru" if (ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF) == 0x19 else "en"
+    except Exception:
+        return "en"
+
+
+def ui_lang():
+    v = str(get("ui_language") or "auto").lower()
+    return v if v in ("ru", "en") else os_lang()
+
+
+def T(ru, en):
+    return ru if ui_lang() == "ru" else en
+
+
 DEFAULTS = {
     "follow_sec": 6, "warm_mic": True, "tts_rate": 0, "tts_volume": 100, "tts_voice": "",
     "tts_engine": "windows", "silero_voice": "xenia", "tts_device": "auto",
     "hotkey_dictation": "Win+Ctrl+Alt+W",   # rear M1 is mapped to it in ClawTweaks on the Claw (any order parses)
     "hotkey_gemma": "Win+Ctrl+Shift+G",
     "language": "ru",                        # commands, replies, recognition ("auto" = Whisper decides)
+    "ui_language": "auto",                   # auto (Windows UI language) | ru | en
     "assistant_name": "Сэйсо",               # the wake word and how the assistant calls itself
     # Whisper spellings heard over music on the Claw (е/э/ё are equal in wake.py)
     "wake_names": ["сэйсо", "сэйс", "сэйса", "сэйзо", "сэй со", "сэйсуа", "ces"],
