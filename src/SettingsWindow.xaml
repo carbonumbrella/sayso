@@ -172,6 +172,7 @@
             <Grid Margin="0,6,0,0">
               <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <TextBlock x:Name="HotkeyHint" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="4,0,10,0"
+                         VerticalAlignment="Center"
                          Text="Диктовку держат, команду нажимают. Кнопку на корпусе назначьте на то же сочетание в её утилите."/>
               <Button x:Name="HotkeyReset" Grid.Column="1" Content="{DynamicResource Str_HotkeyReset}" Style="{StaticResource Flat}" Height="30" FontSize="12"
                       VerticalAlignment="Top"/>

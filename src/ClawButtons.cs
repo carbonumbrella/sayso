@@ -81,10 +81,10 @@ namespace ClawVoice
             _set.Content = Lang.T("Настроить задние кнопки M1 и M2", "Map back buttons M1 & M2");
             _replace.Content = Lang.T("Заменить", "Replace");
             _cancel.Content = Lang.T("Отмена", "Cancel");
-            _autoTitle.Text = Lang.T("Добавлять в профили игр", "Add to game profiles");
+            _autoTitle.Text = Lang.T("Автонастройка кнопок в ClawTweaks", "Auto-map buttons in ClawTweaks");
             _autoTip.Text = Lang.T(
-                "Когда создаёшь в ClawTweaks профиль игры, на вкладке «Геймпад» для неё автоматически появляется отдельный профиль геймпада, и M1 и M2 в нём пустые: в этой игре кнопки диктовки и команды не работают. Если переключатель включён, SaySo при запуске игры записывает M1 и M2 в её профиль геймпада, и в новый, и в созданный раньше. Только если обе кнопки там пустые, назначенные не трогает. Если выключен, назначьте M1 и M2 в профиле геймпада игры или удали этот профиль геймпада: тогда в игре действуют кнопки общего профиля.",
-                "New game profiles in ClawTweaks start with blank M1/M2 gamepad bindings, which disables SaySo shortcuts in that game. When enabled, SaySo fills M1 and M2 for empty game profiles on launch without touching already assigned buttons.");
+                "Когда в ClawTweaks создаётся новый профиль игры, M1 и M2 в нём пустые, а после перезапуска хелпера ClawTweaks кнопки могут сбрасываться и в общем профиле. Если переключатель включён, SaySo автоматически восстанавливает M1 и M2 и в общем профиле, и в пустых профилях игр. Если на кнопках уже назначено что-то своё, SaySo их не трогает.",
+                "New game profiles in ClawTweaks start with blank M1/M2 bindings, and restarting the ClawTweaks helper can also clear the global profile. When enabled, SaySo automatically restores M1 and M2 in both the global profile and unassigned game profiles without touching already assigned buttons.");
         }
 
         void Say(string text, string brush)
@@ -97,10 +97,10 @@ namespace ClawVoice
         {
             bool one = (bool?)_state["one_button"] == true;
             _autoNote.Text = _auto.IsChecked == true
-                ? (one ? Lang.T("Сочетание назначится на M1 в пустых профилях геймпада игр", "Will map M1 in unassigned game gamepad profiles")
-                       : Lang.T("Сочетания назначатся на M1 и M2 в пустых профилях геймпада игр", "Will map M1 & M2 in unassigned game gamepad profiles"))
-                : (one ? Lang.T("В профилях геймпада игр M1 останется без назначения", "Game profiles will keep M1 unassigned")
-                       : Lang.T("В профилях геймпада игр M1 и M2 останутся без назначения", "Game profiles will keep M1 & M2 unassigned"));
+                ? (one ? Lang.T("Восстанавливает M1 в общем профиле и пустых профилях игр", "Restores M1 in global and unassigned game profiles")
+                       : Lang.T("Восстанавливает M1 и M2 в общем профиле и пустых профилях игр", "Restores M1 & M2 in global and unassigned game profiles"))
+                : (one ? Lang.T("M1 в общем профиле после сброса и в профилях игр останется пустой", "Global resets and game profiles will keep M1 unassigned")
+                       : Lang.T("M1 и M2 в общем профиле после сброса и в профилях игр останутся пустыми", "Global resets and game profiles will keep M1 & M2 unassigned"));
         }
 
         /// <summary>Reads ClawTweaks again (after a hotkey change in Settings).</summary>

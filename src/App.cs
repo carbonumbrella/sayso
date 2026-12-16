@@ -29,7 +29,11 @@ namespace ClawVoice
         OverlayWindow _overlay = null!;
         SettingsWindow? _settings;
         readonly DispatcherTimer _watch = new() { Interval = TimeSpan.FromSeconds(10) };  // one WMI scan per tick
-        bool _dictationWanted = true;
+        volatile bool _dictationWanted = true;
+        readonly object _dictationLock = new();
+        bool _restartingDictation;
+        CancellationTokenSource? _dictationRestart;
+        ConfirmWindow? _dictationRecovery;
         public bool DictationWanted => _dictationWanted;
         public static volatile bool DictationRunning, GemmaLoaded;  // last supervisor scan, for the Settings window
         int _dictateRestarts;
@@ -226,12 +230,16 @@ namespace ClawVoice
                 }
                 var py = Stack.PythonCommandLines();
                 bool dictate = Stack.Has(py, Dictate);
-                if (_dictationWanted && !dictate)
+                lock (_dictationLock)
                 {
-                    if (_dictateRestarts++ < 5) Stack.Start(Dictate);  // crash loop guard: 5 tries, then the menu
-                    else if (_dictateRestarts == 7) Log.Write("dictation keeps failing: restart it from the menu");
+                    if (!_restartingDictation && _dictationWanted && !dictate)
+                    {
+                        if (_dictateRestarts++ < 5) Stack.Start(Dictate);  // crash loop guard: 5 tries, then the menu
+                        else if (_dictateRestarts == 7) Log.Write("dictation keeps failing: restart it from the menu");
+                    }
+                    else if (dictate && !_restartingDictation) _dictateRestarts = 0;
+                    if (_restartingDictation) dictate = false;
                 }
-                else if (dictate) _dictateRestarts = 0;
 
                 bool server = Stack.Has(py, Server);
                 // Gemma: start when wanted (replaces the Startup shortcut); give a fresh start 3 min to load
@@ -294,9 +302,18 @@ namespace ClawVoice
 
         public void SetDictation(bool on)
         {
-            _dictationWanted = on;
-            _dictateRestarts = 0;
-            if (on) Stack.Start(Dictate); else Stack.Stop(Dictate);
+            lock (_dictationLock)
+            {
+                _dictationWanted = on;
+                _dictateRestarts = 0;
+                if (!on)
+                {
+                    _dictationRestart?.Cancel();
+                    Stack.Stop(Dictate);
+                    Dispatcher.BeginInvoke(() => _dictationRecovery?.Close());
+                }
+                else if (!_restartingDictation) Stack.Start(Dictate);
+            }
             Supervise();
         }
 
@@ -305,8 +322,125 @@ namespace ClawVoice
         public void RestartDictationSoon()
         {
             _restart?.Dispose();
-            _restart = new System.Threading.Timer(_ => { if (_dictationWanted) { Stack.Stop(Dictate); Thread.Sleep(800); Stack.Start(Dictate); } },
-                                                  null, 1500, Timeout.Infinite);
+            _restart = new System.Threading.Timer(_ =>
+            {
+                lock (_dictationLock)
+                {
+                    if (!_dictationWanted || _restartingDictation) return;
+                    Stack.Stop(Dictate);
+                    Thread.Sleep(800);
+                    Stack.Start(Dictate);
+                }
+            }, null, 1500, Timeout.Infinite);
+        }
+
+        async Task RestartDictation()
+        {
+            using var cancel = new CancellationTokenSource();
+            lock (_dictationLock)
+            {
+                if (_restartingDictation) return;
+                _restartingDictation = true;
+                _dictationRestart = cancel;
+                _dictationWanted = true;
+                _dictateRestarts = 0;
+            }
+
+            string temp = Path.Combine(Stack.UserDir, $"dictation-ready-{Guid.NewGuid():N}");
+            string marker = Path.Combine(temp, "status");
+            string result = "";
+            try
+            {
+                Directory.CreateDirectory(temp);
+                lock (_dictationLock)
+                {
+                    cancel.Token.ThrowIfCancellationRequested();
+                    Stack.Stop(Dictate);
+                }
+                await Task.Delay(800, cancel.Token).ConfigureAwait(false);
+                System.Diagnostics.Process? process;
+                lock (_dictationLock)
+                {
+                    cancel.Token.ThrowIfCancellationRequested();
+                    process = Stack.Start(Dictate, marker);
+                }
+                var time = System.Diagnostics.Stopwatch.StartNew();
+                while (process != null && time.Elapsed < TimeSpan.FromMinutes(2))
+                {
+                    lock (_dictationLock)
+                    {
+                        cancel.Token.ThrowIfCancellationRequested();
+                        if (process.HasExited) break;
+                    }
+                    try { result = File.ReadAllText(marker); }
+                    catch (IOException) { }
+                    if (result is "ready" or "mic-unavailable") break;
+                    await Task.Delay(250, cancel.Token).ConfigureAwait(false);
+                }
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    lock (_dictationLock)
+                    {
+                        if (!_dictationWanted || cancel.IsCancellationRequested) return;
+                        bool ready = result == "ready" && process is { HasExited: false };
+                        Log.Write("dictation restart: " + (ready ? "ready" : result == "mic-unavailable" ? result : "readiness unconfirmed"));
+                        _overlay.ShowMessage(new Msg
+                        {
+                            Kind = "info", Ms = ready ? 2500 : 6000,
+                            Title = Lang.T("Диктовка", "Dictation"),
+                            Text = ready ? Lang.T("Диктовка готова", "Dictation is ready")
+                                : result == "mic-unavailable"
+                                    ? Lang.T("После перезапуска микрофон не передал сигнал.", "No microphone signal after restart.")
+                                    : Lang.T("Не удалось подтвердить готовность диктовки.", "Could not confirm dictation is ready.")
+                        });
+                    }
+                }).Task.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception e)
+            {
+                Log.Write("dictation restart: " + e.Message);
+                Dispatcher.BeginInvoke(() => _overlay.ShowMessage(new Msg
+                {
+                    Kind = "info", Ms = 6000, Title = Lang.T("Диктовка", "Dictation"),
+                    Text = Lang.T("Не удалось перезапустить диктовку.", "Could not restart dictation.")
+                }));
+            }
+            finally
+            {
+                try { Directory.Delete(temp, recursive: true); }
+                catch (DirectoryNotFoundException) { }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                { Log.Write("dictation readiness file: " + e.Message); }
+                lock (_dictationLock)
+                {
+                    _dictationRestart = null;
+                    _restartingDictation = false;
+                }
+                Supervise();
+            }
+        }
+
+        void ShowDictationRecovery()
+        {
+            lock (_dictationLock)
+                if (!_dictationWanted || _restartingDictation || _dictationRecovery != null) return;
+            var popup = new ConfirmWindow(new ConfirmRequest
+            {
+                Title = Lang.T("Речь не распознана", "Speech not recognized"),
+                Message = Lang.T("SaySo не распознал три фразы подряд. Во время перезапуска диктовка будет временно недоступна.",
+                    "SaySo did not recognize three phrases in a row. Dictation will be temporarily unavailable during the restart."),
+                Ok = Lang.T("Перезапустить диктовку", "Restart dictation"),
+                Cancel = Lang.T("Позже", "Not now"),
+                Danger = false
+            }, persistent: true);
+            _dictationRecovery = popup;
+            popup.Closed += (_, _) =>
+            {
+                _dictationRecovery = null;
+                if (popup.Yes) _ = Task.Run(RestartDictation);
+            };
+            popup.Show();
         }
 
         TrainerWindow? _trainer;
@@ -358,11 +492,11 @@ namespace ClawVoice
             _tDict = new Forms.ToolStripMenuItem();
             _tDict.Click += (_, _) => Task.Run(() => SetDictation(!_dictationWanted));
             _tRestart = new Forms.ToolStripMenuItem();
-            _tRestart.Click += (_, _) => Task.Run(() =>
+            _tRestart.Click += (_, _) =>
             {
-                _dictationWanted = true; _dictateRestarts = 0;
-                Stack.Stop(Dictate); Thread.Sleep(800); Stack.Start(Dictate); Supervise();
-            });
+                _dictationRecovery?.Close();
+                _ = Task.Run(RestartDictation);
+            };
             _tListen = new Forms.ToolStripMenuItem();
             _tListen.Click += (_, _) => { Stack.Listening = !Stack.Listening; Task.Run(Supervise); };
             _tGemma = new Forms.ToolStripMenuItem();
@@ -459,7 +593,8 @@ namespace ClawVoice
                     try
                     {
                         var msg = JsonSerializer.Deserialize<Msg>(Encoding.UTF8.GetString(udp.Receive(ref any)), opts);
-                        if (msg != null) Dispatcher.BeginInvoke(() => _overlay.ShowMessage(msg));
+                        if (msg?.Kind == "dictation-recovery") Dispatcher.BeginInvoke(ShowDictationRecovery);
+                        else if (msg != null) Dispatcher.BeginInvoke(() => _overlay.ShowMessage(msg));
                     }
                     catch (SocketException) { throw; }
                     catch { /* bad datagram */ }

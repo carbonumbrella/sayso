@@ -28,7 +28,7 @@ namespace ClawVoice
         readonly int _timeout;
         public bool Yes { get; private set; }
 
-        public ConfirmWindow(ConfirmRequest r)
+        public ConfirmWindow(ConfirmRequest r, bool persistent = false)
         {
             InitializeComponent();
             _timeout = Math.Max(3, r.Timeout);
@@ -46,9 +46,14 @@ namespace ClawVoice
             YesBtn.Click += (_, _) => Close(true);
             NoBtn.Click += (_, _) => Close(false);
             MouseLeftButtonDown += (_, _) => { try { DragMove(); } catch { } };
+            if (persistent)
+            {
+                ShowActivated = false;
+                Progress.Visibility = Hint.Visibility = Visibility.Collapsed;
+            }
             KeyDown += (_, e) =>
             {
-                if (e.Key is Key.Return or Key.Space) Close(true);
+                if (!persistent && e.Key is (Key.Return or Key.Space)) Close(true);
                 else if (e.Key == Key.Escape) Close(false);
             };
             _timer.Tick += (_, _) =>
@@ -62,9 +67,9 @@ namespace ClawVoice
             };
             ContentRendered += (_, _) =>
             {
-                Activate();
+                if (!persistent) Activate();
                 BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160)));
-                _timer.Start();
+                if (!persistent) _timer.Start();
             };
             Closed += (_, _) => _timer.Stop();
         }

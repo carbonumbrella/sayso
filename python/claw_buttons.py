@@ -204,7 +204,17 @@ def fill_new_game_profiles(log=print):
     for e, t in list(_recent.items()):
         if time.time() - t > REAPPLY_SEC:
             del _recent[e]
+    game = c.running_game()
     games = _profile_games()
+    exe = _exe_of(game["pid"]) if game else ""
+    if not exe or exe not in games:
+        now = {b: c.get(FN[b]) for b in want()}
+        if not any(v is None for v in now.values()) and all(_blank(v) for v in now.values()):
+            if _write_ours(c):
+                if c.get(CLAW_FW_KEYBOARD) is False:
+                    c.set_(CLAW_FW_KEYBOARD, True)
+                log("claw buttons: M1/M2 wiped in global profile, put back")
+        return ""
     try:
         with open(SEEN, encoding="utf-8") as f:
             seen = set(json.load(f))
@@ -212,9 +222,7 @@ def fill_new_game_profiles(log=print):
         seen = set()
     if not games - seen and not _recent:
         return ""
-    game = c.running_game()
-    exe = _exe_of(game["pid"]) if game else ""
-    if not exe or exe not in games or (exe in seen and exe not in _recent):
+    if exe in seen and exe not in _recent:
         return ""
     name = game.get("name") or os.path.basename(exe)
     now = {b: c.get(FN[b]) for b in want()}  # while the game runs: the values of its own gamepad profile

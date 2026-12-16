@@ -25,7 +25,7 @@
         <Button x:Name="NoBtn" Style="{StaticResource Flat}" Height="48" FontSize="15"/>
         <Button x:Name="YesBtn" Grid.Column="2" Style="{StaticResource Flat}" Height="48" FontSize="15" Foreground="White"/>
       </Grid>
-      <Border Height="3" CornerRadius="2" Background="{DynamicResource Ghost}" Margin="0,18,0,0">
+      <Border x:Name="Progress" Height="3" CornerRadius="2" Background="{DynamicResource Ghost}" Margin="0,18,0,0">
         <Border x:Name="Bar" Height="3" CornerRadius="2" HorizontalAlignment="Left"/>
       </Border>
       <TextBlock x:Name="Hint" FontSize="12" Foreground="{DynamicResource Sub}" Margin="0,8,0,0" HorizontalAlignment="Center"/>

@@ -126,7 +126,10 @@ HOTKEYS = voice_settings.hotkeys()
 
 user32 = ctypes.windll.user32
 
-print(f"loading Whisper on {DEVICE} ...", flush=True)
+from importlib.metadata import version
+
+print(f"loading Whisper on {DEVICE} (OpenVINO {version('openvino')}, "
+      f"GenAI {version('openvino-genai')}) ...", flush=True)
 _compiling = os.path.basename(MODEL) == os.path.basename(_vs.whisper_dir("turbo-npu")) and \
     not os.path.exists(_npu_ready("turbo-npu"))
 if _compiling:  # the first load compiles it (~6 min): Settings says so meanwhile
@@ -266,6 +269,12 @@ chunks = []
 stream = None
 mode = "paste"
 preroll = collections.deque(maxlen=int(PREROLL_SEC * RATE / 800))  # 800-frame blocks
+mic_frames_ready = threading.Event()
+resume_requested = threading.Event()
+resume_done = threading.Event()
+resume_done.set()
+resume_warm_until = 0.0
+first_dictation_after_resume = None
 
 
 FAR_MIC = 0  # tts_one_speaker: the voice is on the left speaker, mic 0 is the far one (MSI Claw 8 AI+)
@@ -289,6 +298,8 @@ def on_audio(data, frames, t, status):
         preroll.append(block)
         if wake_listener is not None:
             wake_listener.feed(block)
+    if not mic_frames_ready.is_set():
+        mic_frames_ready.set()
 
 
 class _PowerStatus(ctypes.Structure):
@@ -402,7 +413,7 @@ class HelperMic:
 
     def __init__(self, mode, device):
         self.p = subprocess.Popen([MIC_EXE, "--mode", mode, "--device", device], stdin=subprocess.PIPE,
-                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=0x08000000)
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=0x08000000)
         head = self.p.stdout.readline().decode("utf-8", "replace").strip()
         if not head or head.startswith("ERR"):
             self.p.kill()
@@ -410,7 +421,14 @@ class HelperMic:
         rate, ch, self.mode, self.name = (head.split(" ", 3) + ["", ""])[:4]
         self.rate, self.ch = int(rate), int(ch)
         self.active = True
+        threading.Thread(target=self._read_diagnostics, daemon=True, name="mic-diagnostics").start()
         threading.Thread(target=self._run, daemon=True, name="mic-helper").start()
+
+    def _read_diagnostics(self):
+        for line in self.p.stderr:
+            event = line.decode("utf-8", "replace").strip()
+            if recording or time.time() - last_stop_time < 2 or event.startswith("capture_error"):
+                print(f"mic pid={self.p.pid} {event}", flush=True)
 
     def _run(self):
         frame = self.rate // 100 * self.ch * 4  # 10 ms
@@ -418,7 +436,7 @@ class HelperMic:
         try:
             while self.active:
                 b = self.p.stdout.read(frame)
-                if not b:
+                if not b or not self.active:
                     break
                 a = np.frombuffer(b[:len(b) // (4 * self.ch) * 4 * self.ch], np.float32).reshape(-1, self.ch)
                 if self.rate != RATE:
@@ -473,13 +491,17 @@ def sysfx_off(name):
     return False
 
 
-def open_mic():
+def open_mic(*, wait_for_audio=False):
     global stream, MIC_MODE
+    preroll.clear()
+    mic_frames_ready.clear()
     if (voice_settings.get("mic_processing") or "auto") != "normal" and os.path.exists(MIC_EXE):
         try:
             stream = HelperMic("auto", voice_settings.get("mic_device") or "")
+            if wait_for_audio and not mic_frames_ready.wait(0.75):
+                raise TimeoutError("WASAPI helper delivered no audio frames")
             MIC_MODE = stream.mode
-            print(f"mic: {stream.name}, {stream.mode} mode ({stream.rate} Hz)", flush=True)
+            print(f"mic: {stream.name}, {stream.mode} mode ({stream.rate} Hz), pid={stream.p.pid}", flush=True)
             if MIC_MODE == "speech" and sysfx_off(stream.name):
                 MIC_MODE = "normal"  # no driver gain: the normal silence gate, or quiet speech is dropped
                 print("audio enhancements are off for this mic: normal silence gate", flush=True)
@@ -490,6 +512,9 @@ def open_mic():
             return
         except Exception as e:
             print(f"mic helper failed, plain capture: {e}", flush=True)
+            close_mic()
+            preroll.clear()
+            mic_frames_ready.clear()
     MIC_MODE = "normal"
     dev = mic_index()
     stereo = bool(voice_settings.get("tts_one_speaker"))
@@ -499,7 +524,13 @@ def open_mic():
         stereo = False
     stream = sd.InputStream(samplerate=RATE, channels=2 if stereo else 1, dtype="float32", blocksize=800,
                             callback=on_audio, device=dev)
-    stream.start()
+    try:
+        stream.start()
+        if wait_for_audio and not mic_frames_ready.wait(0.75):
+            raise TimeoutError("Microphone delivered no audio frames")
+    except Exception:
+        close_mic()
+        raise
 
 
 def make_beep(name, freq, ms=70, volume=0.35):
@@ -558,25 +589,25 @@ TAIL_JUNK = re.compile(r"\s*(?:(?:Редактор|Корректор|Автор
                        r"subtitles by .*|captioned by .*|amara\.org)\W*$")
 
 
-def is_silence_or_noise(text, audio=None, wake_gate=False):
+def silence_or_noise_reason(text, audio=None, wake_gate=False):
     if audio is not None and len(audio) > 0:
         rms = float(np.sqrt(np.mean(audio**2)))
         # speech mode leaves a faint hiss around -46 dBFS on which Whisper invents words ("Смешно", "Счастье");
         # the user's speech there is about -27 dBFS
         if rms < (0.008 if MIC_MODE == "speech" else 0.003):
-            return True
+            return "low_rms"
         # what is left of the assistant's own answer in speech mode is about 0.011 rms, the user ~0.04-0.1:
         # a stricter gate for the wake listener only (dictation clips carry silence and average lower)
         if wake_gate and MIC_MODE == "speech" and rms < 0.02:
-            return True
+            return "wake_low_rms"
     t = text.strip().lower()
     if not t:
-        return True
+        return "empty_whisper_output"
     # digits count as content: counting aloud comes back as "1, 2, 3, 4, 5." and was dropped as noise
     # (the wizard's mic test "heard nothing", dictated numbers vanished)
     letters = re.sub(r'[\W_]+', '', t)
     if len(letters) <= 1:
-        return True
+        return "single_character"
     hallucinations = [
         r'^продолжение\s+следует',
         r'^спасибо\s+за\s+просмотр',
@@ -589,15 +620,21 @@ def is_silence_or_noise(text, audio=None, wake_gate=False):
         r'^(\w)\1{4,}\W*$',                     # "Ммммм...", "Ооооо"
     ]
     if any(re.search(p, t) for p in hallucinations):
-        return True
+        return "known_noise_pattern"
     # subtitle credits only when they are the whole text: "Субтитры в пришли как артефакт" is real speech
     if not TAIL_JUNK.sub("", text.strip()).strip():
-        return True
+        return "subtitle_or_closing_only"
     # Whisper small invents a lone word ("Счастье.") on a short, nearly empty press: drop those words
     # only for short clips, so a real word in longer dictation is kept
     short = audio is not None and len(audio) < RATE * 1.5
     # ("спасибо"/"thanks", "пока"/"bye", "всё"/"okay" are real short commands: never filter them)
-    return short and bool(re.fullmatch(r'(сч[ае]стье|угу|ага|ну|хм+|uh+|um+|hmm+|mhm)\W*', t))
+    if short and re.fullmatch(r'(сч[ае]стье|угу|ага|ну|хм+|uh+|um+|hmm+|mhm)\W*', t):
+        return "short_filler"
+    return None
+
+
+def is_silence_or_noise(text, audio=None, wake_gate=False):
+    return silence_or_noise_reason(text, audio, wake_gate) is not None
 
 
 def speech_to_text(audio, quiet=False, wake_gate=None):
@@ -621,9 +658,14 @@ def speech_to_text(audio, quiet=False, wake_gate=None):
     # times). Three or more repeats of one 2-5 letter unit collapse to two ("мурмур").
     text = re.sub(r"(?i)(\w{2,5}?)\1{2,}", r"\1\1", text)
     text = TAIL_JUNK.sub("", text).strip() or text  # junk alone is dropped by is_silence_or_noise
-    if is_silence_or_noise(text, audio, wake_gate=quiet if wake_gate is None else wake_gate):
+    reason = silence_or_noise_reason(text, audio, wake_gate=quiet if wake_gate is None else wake_gate)
+    if reason:
         if not quiet:
-            print(f"[{time.time() - t:.1f}s] (ignored silence/noise: {text!r})", flush=True)
+            # A quiet recording can also produce a plausible phrase or a known hallucination.
+            # Record the text-only result separately without logging the words themselves.
+            text_reason = silence_or_noise_reason(text) or "passes_text_filter"
+            print(f"[{time.time() - t:.1f}s] (ignored silence/noise) reason={reason} "
+                  f"text_reason={text_reason} chars={len(text)}", flush=True)
         return ""
     if not quiet:
         print(f"[{time.time() - t:.1f}s] {text}", flush=True)
@@ -658,10 +700,76 @@ def start_overlay():
 SHORT_HOLD_SEC = 1.0  # one-button mode: a hold this short that heard nothing was a slow tap, not dictation
 
 
+def save_dictation_once(audio, marker_name, prefix):
+    """Save the exact Whisper input as float32 WAV after consuming a local marker."""
+    import struct
+
+    root = os.path.join(voice_settings.USER_DIR, "dictation-diagnostics")
+    if not 0 < len(audio) <= RATE * 12:
+        return
+    marker = os.path.join(root, marker_name)
+    try:
+        os.remove(marker)
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        print(f"dictation diagnostic marker error: {exc}", flush=True)
+        return
+    path = os.path.join(root, f"{prefix}-{time.time_ns()}.wav")
+    try:
+        pcm = audio.astype("<f4", copy=False).tobytes()
+        header = struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + len(pcm), b"WAVE",
+                             b"fmt ", 16, 3, 1, RATE, RATE * 4, 4, 32, b"data", len(pcm))
+        with open(path, "xb") as output:
+            output.write(header)
+            output.write(pcm)
+        print(f"dictation diagnostic WAV saved: {path}", flush=True)
+    except OSError as exc:
+        print(f"dictation diagnostic write failed: {exc}", flush=True)
+
+
+_dictation_failures = 0
+_dictation_result_lock = threading.Lock()
+
+
 def transcribe(audio, m, held=0.0):
-    text = speech_to_text(audio)
+    global _dictation_failures, first_dictation_after_resume
+    if m == "paste" and held >= SHORT_HOLD_SEC:
+        save_dictation_once(audio, "capture-next-test", "test")
+    if m == "paste":
+        with _dictation_result_lock:
+            text = speech_to_text(audio)
+            short_command = not text and held < SHORT_HOLD_SEC and one_button()
+            if not short_command and first_dictation_after_resume is not None:
+                elapsed = time.monotonic() - first_dictation_after_resume
+                print(f"first dictation after resume: {'recognized' if text else 'no speech'} "
+                      f"after {elapsed:.2f}s", flush=True)
+                first_dictation_after_resume = None
+            if text:
+                _dictation_failures = 0
+            elif not short_command:
+                _dictation_failures += 1
+                if _dictation_failures == 3:
+                    _dictation_failures = 0
+                    ov("dictation-recovery")
+    else:
+        text = speech_to_text(audio)
+        short_command = False
     if not text:
-        if m == "paste" and one_button() and held < SHORT_HOLD_SEC:
+        if m == "paste" and not short_command:
+            save_dictation_once(audio, "capture-next-failure", "failed")
+            rms = float(np.sqrt(np.mean(audio ** 2))) if len(audio) else 0.0
+            peak = float(np.max(np.abs(audio))) if len(audio) else 0.0
+            windows = audio[:len(audio) // 800 * 800].reshape(-1, 800)
+            window_rms = np.sqrt(np.mean(windows ** 2, axis=1))
+            quiet_windows = int(np.count_nonzero(window_rms < (0.008 if MIC_MODE == "speech" else 0.003)))
+            print(f"dictation empty: captured={len(audio) / RATE:.2f}s samples={len(audio)} held={held:.2f}s "
+                  f"rms={rms:.4f} peak={peak:.4f} quiet_windows={quiet_windows}/{len(windows)} "
+                  f"mic_mode={MIC_MODE}", flush=True)
+            ov("info", _vs.T("Речь не распознана. Повторите фразу.", "No speech recognized. Try again."),
+               _vs.T("Диктовка", "Dictation"), 1800)
+            return
+        if short_command:
             # the finger stayed a little too long for a tap, nothing was said: open the command window after all
             print(f"held {held:.2f}s and silent: the command window", flush=True)
             ov("hide")  # the "Распознаю… Диктовка" card must go: the command window shows on its own
@@ -997,6 +1105,12 @@ def start(m="paste"):
         open_followup(BEEP_START)
         duck(25)  # the window, a phrase started at its end (up to 15 s) and Whisper
         return
+    if not resume_done.wait(1.5):
+        print("dictation press after resume: microphone still recovering", flush=True)
+        ov("info", _vs.T("Восстанавливаю микрофон после сна. Повторите фразу.",
+                         "Restoring the microphone after sleep. Try the phrase again."),
+           _vs.T("Диктовка", "Dictation"), 3500)
+        return
     with lock:
         # Debounce macro jitter here (not in stop): a bounce right after a release must not
         # start a new recording; ignoring a stop instead would leave the recording running.
@@ -1009,15 +1123,18 @@ def start(m="paste"):
             chunks = []
             t_open = time.time()
             try:
-                open_mic()  # cold mic (battery): 0.1-2 s to wake
+                close_mic()
+                open_mic(wait_for_audio=True)
+                chunks = list(preroll)
             except Exception as e:
                 return mic_failed(e)
             print(f"cold mic opened in {time.time() - t_open:.2f}s", flush=True)  # the start of a phrase lost meanwhile
         # one-button mode: recording starts now (nothing of the phrase is lost), but tap or hold is known only after
         # ONE_TAP_SEC; the beep and the card wait for that (_hold_confirmed)
         tap_pending = m == "paste" and one_button()
+        recording = True
         if not tap_pending:
-            beep(BEEP_START)  # after the mic is live, so the beep means "speak now"
+            beep(BEEP_START)
         # the card at once, also in the one-button mode: recording runs from the press, waiting for it lost words
         # one-button press: the assistant's name until it is known (a tap turns into the command window, a hold into "Диктовка")
         ov("listen", _vs.T("Слушаю…", "Listening…"),
@@ -1025,7 +1142,6 @@ def start(m="paste"):
         duck(MAX_SEC + 5)
         # pressing talks over the voice, also over an answer still being prepared (it would start speaking later)
         threading.Thread(target=lambda: (agent().cancel_running(), agent().stop_speaking()), daemon=True).start()
-        recording = True
         session += 1
         sid = session
     if tap_pending:
@@ -1076,11 +1192,90 @@ def helper_alive(tries=6):
     return False
 
 
+def wait_for_mic_signal(seconds):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if stream is not None and stream.active and any(np.any(block) for block in preroll.copy()):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def subscribe_to_resume():
+    # Keep the callback alive for the lifetime of the daemon. Opening a mic from the
+    # Windows callback would block power notifications, so only wake the mic worker.
+    callback_type = ctypes.WINFUNCTYPE(wt.DWORD, wt.LPVOID, wt.DWORD, wt.LPVOID)
+
+    @callback_type
+    def on_power_event(_context, event, _setting):
+        if event == 0x12:  # PBT_APMRESUMEAUTOMATIC, for both sleep and hibernation
+            resume_done.clear()
+            resume_requested.set()
+        return 0
+
+    class SubscribeParameters(ctypes.Structure):
+        _fields_ = [("callback", callback_type), ("context", wt.LPVOID)]
+
+    params = SubscribeParameters(on_power_event, None)
+    handle = wt.HANDLE()
+    register = ctypes.windll.powrprof.PowerRegisterSuspendResumeNotification
+    register.argtypes = [wt.DWORD, ctypes.POINTER(SubscribeParameters), ctypes.POINTER(wt.HANDLE)]
+    register.restype = wt.DWORD
+    error = register(2, ctypes.byref(params), ctypes.byref(handle))  # DEVICE_NOTIFY_CALLBACK
+    if error:
+        print(f"mic resume notifications unavailable: Windows error {error}", flush=True)
+        return None
+    print("mic resume notifications registered", flush=True)
+    return params, handle
+
+
+def recover_mic_after_resume():
+    global resume_warm_until, first_dictation_after_resume
+    started = time.monotonic()
+    first_dictation_after_resume = started
+    print("Windows resumed: recovering microphone", flush=True)
+    try:
+        with lock:
+            if recording:
+                print("mic resume recovery skipped: already recording", flush=True)
+                return
+            close_mic()
+            preroll.clear()
+        for attempt, pause in enumerate((0, 0.5, 1, 2, 4, 8), 1):
+            if resume_requested.wait(pause):
+                return
+            try:
+                with lock:
+                    open_mic(wait_for_audio=True)
+                if wait_for_mic_signal(0.9):
+                    resume_warm_until = time.monotonic() + 10
+                    print(f"mic ready after resume: attempt={attempt} elapsed={time.monotonic() - started:.2f}s",
+                          flush=True)
+                    return
+                print(f"mic resume attempt {attempt}: no non-zero audio", flush=True)
+            except Exception as e:
+                print(f"mic resume attempt {attempt}: {e}", flush=True)
+            with lock:
+                close_mic()
+                preroll.clear()
+        print("mic recovery after resume exhausted", flush=True)
+        ov("info", _vs.T("Микрофон не передаёт сигнал после сна.",
+                         "No microphone signal after sleep."),
+           _vs.T("Диктовка", "Dictation"), 6000)
+    finally:
+        if not resume_requested.is_set():
+            resume_done.set()
+
+
 def manage_mic():
-    """Warm mic on AC, closed on battery; also reopens it after a device change or sleep."""
+    """Manage capture lifetime and handle Windows resume notifications."""
     last_err, err_at = "", 0.0
     while True:
-        time.sleep(5)
+        if resume_requested.wait(5):
+            resume_requested.clear()
+            recover_mic_after_resume()
+            last_err = ""
+            continue
         try:  # listen_state.txt changed from outside (Desktop bat): apply it
             want = open(LISTEN_FILE).read().strip() != "0"
             if want != listening:
@@ -1090,7 +1285,8 @@ def manage_mic():
         with lock:
             if recording:
                 continue
-            warm, active = want_warm() or in_followup(31) or barge or recently_used(), stream is not None and stream.active
+            warm = want_warm() or in_followup(31) or barge or recently_used() or time.monotonic() < resume_warm_until
+            active = stream is not None and stream.active
             if last_err and time.time() - err_at < 60:  # no mic: try again once a minute, not every 5 s
                 continue
             try:
@@ -1109,9 +1305,20 @@ def manage_mic():
             last_err = ""
 
 
-def run_helper_events():
+def report_restart_readiness(mic_ready):
+    marker = os.environ.get("SAYSO_DICTATION_READY_FILE")
+    if marker:
+        try:
+            with open(marker, "x", encoding="ascii") as f:
+                f.write("ready" if mic_ready else "mic-unavailable")
+        except OSError as e:
+            print(f"dictation readiness: {e}", flush=True)
+
+
+def run_helper_events(mic_ready):
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.bind(EVENTS)
+    report_restart_readiness(mic_ready)
     print("ready (elevated hotkey helper). hold M1 / Ctrl+Win+Shift+G to talk", flush=True)
     while True:
         msg = s.recvfrom(64)[0].decode(errors="ignore").split()
@@ -1123,12 +1330,13 @@ def run_helper_events():
             stop()
 
 
-def run_own_hotkeys():
+def run_own_hotkeys(mic_ready):
     global HOTKEYS
     for hid, (mods, vk, _, name) in HOTKEYS.items():
         if not user32.RegisterHotKey(None, hid, mods | MOD_NOREPEAT, vk):
             print(f"{name} is already taken (another dictate.py running?)", flush=True)
             sys.exit(1)
+    report_restart_readiness(mic_ready)
     checked = time.time()
     print("ready (own hotkeys, no helper). hold " + " / ".join(h[3] for h in HOTKEYS.values()) + " to talk",
           flush=True)
@@ -1182,11 +1390,26 @@ try:
 except Exception as e:
     print(f"wake listener disabled: {e!r}", flush=True)
 start_overlay()
-if want_warm():
+check_restart_mic = bool(os.environ.get("SAYSO_DICTATION_READY_FILE"))
+keep_mic_open = want_warm()
+restart_mic_ready = False
+if keep_mic_open or check_restart_mic:
     try:
-        open_mic()
+        open_mic(wait_for_audio=check_restart_mic)
+        if check_restart_mic:
+            restart_mic_ready = wait_for_mic_signal(1.5)
+            print(f"restart microphone probe: {'signal received' if restart_mic_ready else 'only zero samples'}",
+                  flush=True)
     except Exception as e:
         mic_failed(e)
+    finally:
+        if not keep_mic_open:
+            close_mic()
+            preroll.clear()
+try:
+    resume_registration = subscribe_to_resume()
+except (AttributeError, OSError) as e:
+    print(f"mic resume notifications unavailable: {e}", flush=True)
 threading.Thread(target=manage_mic, daemon=True).start()
 threading.Thread(target=run_trainer_port, daemon=True).start()
 threading.Thread(target=duck_worker, daemon=True).start()
@@ -1213,6 +1436,6 @@ def claw_profiles_worker():
 threading.Thread(target=claw_profiles_worker, daemon=True).start()
 threading.Thread(target=lambda: agent().warm(), daemon=True).start()  # first command must not pay startup
 if helper_alive():
-    run_helper_events()
+    run_helper_events(restart_mic_ready)
 else:
-    run_own_hotkeys()
+    run_own_hotkeys(restart_mic_ready)

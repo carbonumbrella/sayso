@@ -2171,16 +2171,57 @@ def window(action, ru=None):
     return "Нет активного окна" if ru else "No active window"
 
 
-def can_sleep():
-    """S3 sleep is there and not modern standby (AoAc): only then SetSuspendState sleeps instead of hibernating.
-    SYSTEM_POWER_CAPABILITIES: byte 5 = SystemS3, byte 20 = AoAc."""
-    buf = ctypes.create_string_buffer(76)
+def suspend_windows():
+    from ctypes import wintypes as win
+
+    class TokenPrivileges(ctypes.Structure):
+        # TOKEN_PRIVILEGES with one LUID_AND_ATTRIBUTES.
+        _fields_ = [("count", win.DWORD), ("low", win.DWORD), ("high", win.LONG), ("attributes", win.DWORD)]
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    security = ctypes.WinDLL("advapi32", use_last_error=True)
+    suspend = ctypes.WinDLL("powrprof", use_last_error=True).SetSuspendState
+    suspend.argtypes = [win.BOOLEAN, win.BOOLEAN, win.BOOLEAN]
+    suspend.restype = win.BOOLEAN
+    kernel.GetCurrentProcess.restype = win.HANDLE
+    kernel.CloseHandle.argtypes = [win.HANDLE]
+    security.OpenProcessToken.argtypes = [win.HANDLE, win.DWORD, ctypes.POINTER(win.HANDLE)]
+    security.LookupPrivilegeValueW.argtypes = [win.LPCWSTR, win.LPCWSTR, ctypes.c_void_p]
+    privileges_ptr = ctypes.POINTER(TokenPrivileges)
+    security.AdjustTokenPrivileges.argtypes = [
+        win.HANDLE, win.BOOL, privileges_ptr, win.DWORD, privileges_ptr, ctypes.POINTER(win.DWORD)
+    ]
+    token = win.HANDLE()
+    if not security.OpenProcessToken(kernel.GetCurrentProcess(), 0x20 | 0x08, ctypes.byref(token)):
+        raise ctypes.WinError(ctypes.get_last_error())
     try:
-        if not ctypes.windll.powrprof.GetPwrCapabilities(buf):
-            return False
-    except OSError:
-        return False
-    return bool(buf.raw[5]) and not buf.raw[20]
+        requested = TokenPrivileges(count=1, attributes=2)  # SE_PRIVILEGE_ENABLED
+        if not security.LookupPrivilegeValueW(None, "SeShutdownPrivilege",
+                                              ctypes.byref(requested, TokenPrivileges.low.offset)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        previous = TokenPrivileges()
+        size = win.DWORD()
+        adjusted = security.AdjustTokenPrivileges(token, False, ctypes.byref(requested), ctypes.sizeof(previous),
+                                                  ctypes.byref(previous), ctypes.byref(size))
+        error = ctypes.get_last_error()  # also check ERROR_NOT_ALL_ASSIGNED when the call returns True
+        if not adjusted or error:
+            raise ctypes.WinError(error)
+        try:
+            if not suspend(False, False, False):
+                raise ctypes.WinError(ctypes.get_last_error())
+        finally:
+            if previous.count:
+                security.AdjustTokenPrivileges(token, False, ctypes.byref(previous), 0, None, None)
+    finally:
+        kernel.CloseHandle(token)
+
+
+def sleep_pc(ru):
+    try:
+        suspend_windows()
+    except OSError as error:
+        log(f"Windows sleep failed: {error}")
+        report("Не удалось перевести компьютер в сон." if ru else "Could not put the PC to sleep.", ok=False)
 
 
 def power(action, delay=0, ru=None):
@@ -2188,22 +2229,19 @@ def power(action, delay=0, ru=None):
     if action == "cancel":
         subprocess.run(["shutdown.exe", "/a"], capture_output=True, creationflags=NO_WINDOW)
         return "Выключение отменено" if ru else "Shutdown cancelled"
-    if action == "sleep" and can_sleep():
+    if action == "sleep":
         if not confirm("Перевести в сон?" if ru else "Put PC to sleep?",
                        "Открытые программы останутся в памяти." if ru else "Open apps stay in memory.",
                        "sleep", ok="Сон" if ru else "Sleep"):
             return "Отменено" if ru else "Cancelled"
-        threading.Timer(max(delay, 1), lambda: ctypes.windll.powrprof.SetSuspendState(False, False, False)).start()
-        return "Сон" if ru else "Sleeping"
+        threading.Timer(max(delay, 1), sleep_pc, args=(ru,)).start()
+        return "Запрошен переход в сон" if ru else "Sleep requested"
     if ru:
-        titles = {"sleep": ("Перевести в гибернацию?", "Обычный сон по команде здесь недоступен: компьютер уйдёт в гибернацию, "
-                            "открытые программы сохранятся.", "/h", "Гибернация"),
-                  "hibernate": ("Перевести в гибернацию?", "Открытые программы сохранятся.", "/h", "Гибернация"),
+        titles = {"hibernate": ("Перевести в гибернацию?", "Открытые программы сохранятся.", "/h", "Гибернация"),
                   "restart": ("Перезагрузить компьютер?", "Несохранённые данные пропадут.", "/r", "Перезагрузить"),
                   "shutdown": ("Выключить компьютер?", "Несохранённые данные пропадут.", "/s", "Выключить")}
     else:
-        titles = {"sleep": ("Hibernate PC?", "Modern standby is unavailable here; the PC will hibernate and preserve open apps.", "/h", "Hibernate"),
-                  "hibernate": ("Hibernate PC?", "Open apps will be preserved.", "/h", "Hibernate"),
+        titles = {"hibernate": ("Hibernate PC?", "Open apps will be preserved.", "/h", "Hibernate"),
                   "restart": ("Restart PC?", "Unsaved data will be lost.", "/r", "Restart"),
                   "shutdown": ("Shut down PC?", "Unsaved data will be lost.", "/s", "Shut down")}
     if action not in titles:
@@ -2287,12 +2325,13 @@ def fast_route(p):
         return net_skills.rate(p), True
     if re.search(r"отмени\w* (выключени|перезагруз)|cancel (?:shutdown|restart)", p):
         return power("cancel", ru=ru), False
-    for pat, action in [(r"усып|спящ\w* режим|гибернац|в сон\b|\bhibernate\b|\bsleep\b", "sleep"),
+    for pat, action in [(r"гибернац|\bhibernate\b|\bhibernation\b", "hibernate"),
+                        (r"усып|спящ\w* режим|в сон\b|\bsleep\b", "sleep"),
                         (r"перезагру|\brestart (?:the )?(?:pc|computer|system)\b|\breboot\b", "restart"),
                         (r"выключи\w* (компьютер|пк|консоль|ноутбук|систему)|заверши\w* работу|"
                          r"(?:shut\s*down|turn off|power off) (?:the )?(?:pc|computer|console|system)", "shutdown")]:
         if re.search(pat, p):
-            if action == "sleep" and re.search(r"параметр|настройк|settings|повер", p):
+            if action in ("sleep", "hibernate") and re.search(r"параметр|настройк|settings|повер", p):
                 continue
             n = extract_number(p)
             delay = int(n * (3600 if re.search(r"\bчас|\bhour", p) else 1 if re.search(r"секунд|\bsec", p) else 60)) if n else 0
@@ -2751,7 +2790,7 @@ SYSTEM = """Ты {name}, голосовой помощник на компьют
 - clipboard_to_telegram {}  отправить в Telegram текст из буфера обмена
 - media {"action": "play_pause"|"next"|"prev"}  музыка
 - window {"action": "minimize_all"|"maximize"|"close"}  окна
-- power {"action": "sleep"|"shutdown"|"restart"|"cancel", "delay": секунды}  питание компьютера
+- power {"action": "sleep"|"hibernate"|"shutdown"|"restart"|"cancel", "delay": секунды}  питание компьютера
 - run_command {"command": str}  команда PowerShell, только если ничего выше не подходит
 {extra_tools}- answer {}  ответить на вопрос или поговорить: ответ в "say", 1-3 предложения
 
@@ -2784,7 +2823,7 @@ Tools:
 - clipboard_to_telegram {}  send clipboard text to Telegram
 - media {"action": "play_pause"|"next"|"prev"}  media control
 - window {"action": "minimize_all"|"maximize"|"close"}  window control
-- power {"action": "sleep"|"shutdown"|"restart"|"cancel", "delay": seconds}  PC power
+- power {"action": "sleep"|"hibernate"|"shutdown"|"restart"|"cancel", "delay": seconds}  PC power
 - run_command {"command": str}  PowerShell command only if nothing above fits
 {extra_tools}- answer {}  answer a question or chat: put 1-3 short sentences in "say"
 
@@ -3450,7 +3489,7 @@ HELP_FULL = """🎙 SaySo: голосовой помощник
 HELP_FULL_EN = """🎙 SaySo: voice assistant
 🎙 Activation: hold the dictation key to type at the cursor · tap the command key to issue a command · or say '{name}, …' (with wake listening enabled) · follow-up listening stays open for a few seconds after answers · say 'stop' to interrupt playback
 🔊 Sound & Display: volume 40 · louder, quieter · what is volume / brightness · mute / unmute · brightness 70 · night light on/off · mute / unmute mic · pause, next / previous track · on-screen keyboard · auto-rotate screen
-🖥 Windows & System: minimize windows · minimize / maximize / switch to app · fullscreen (F11 / Alt+Enter) · OptiScaler menu · lock PC · wifi, bluetooth, airplane mode on/off · load / unload voice model · play / pause music · select all, copy, cut, paste · desktop / Xbox mode · Windows power mode: efficiency / balanced / performance · dark / light theme · sleep, restart, shut down (with confirmation) · cancel shutdown
+🖥 Windows & System: minimize windows · minimize / maximize / switch to app · fullscreen (F11 / Alt+Enter) · OptiScaler menu · lock PC · wifi, bluetooth, airplane mode on/off · load / unload voice model · play / pause music · select all, copy, cut, paste · desktop / Xbox mode · Windows power mode: efficiency / balanced / performance · dark / light theme · sleep, hibernate, restart, shut down (with confirmation) · cancel shutdown
 📂 Apps & Files: open / close any app or game · open youtube / google / mail / github · open bluetooth / wifi / sound / display settings · SaySo / ClawAmbilight / kbdhaptic settings · refresh apps list · custom app folders in Settings → More · find file … · open / show / copy found file
 ⌨️ Voice Typing: type … · append … · new line … · send (presses Enter)
 ✏️ Dictation Editing: delete · delete word / three words · delete sentence · clear all · delete <words> · replace … with … · space · new line · new paragraph · period, comma, question mark · capitalize / lowercase next · undo · redo · select / copy / cut all · copy, paste · go to start / end

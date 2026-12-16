@@ -132,18 +132,22 @@ namespace ClawVoice
 
         static readonly Dictionary<string, Process> Started = new();  // to say how the previous run of a script ended
 
-        public static void Start(string script)
+        public static Process? Start(string script, string? readinessFile = null)
         {
-            if (Running(script)) return;
-            if (!PythonHealthy()) { Log.Write($"not starting {script}: the app's Python is broken, run the installer again"); return; }
+            if (Running(script)) return null;
+            if (!PythonHealthy()) { Log.Write($"not starting {script}: the app's Python is broken, run the installer again"); return null; }
             if (Started.TryGetValue(script, out var old))
             {
                 try { if (old.HasExited) Log.Write($"{script} had ended: {ExitText(old.ExitCode)}"); } catch { }
                 old.Dispose();
             }
-            Started[script] = Process.Start(new ProcessStartInfo(PythonW, $"\"{Path.Combine(Dir, script)}\"")
-            { WorkingDirectory = Dir, UseShellExecute = false, CreateNoWindow = true })!;
+            var info = new ProcessStartInfo(PythonW, $"\"{Path.Combine(Dir, script)}\"")
+            { WorkingDirectory = Dir, UseShellExecute = false, CreateNoWindow = true };
+            if (readinessFile != null) info.Environment["SAYSO_DICTATION_READY_FILE"] = readinessFile;
+            var process = Process.Start(info)!;
+            Started[script] = process;
             Log.Write("started " + script);
+            return process;
         }
 
         /// <summary>An exit code in words: a normal stop, the "no model" exit of dictate.py, a native crash (an NTSTATUS

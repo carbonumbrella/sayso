@@ -117,6 +117,12 @@ static class MicCapture
     }
 
     [STAThread]  // in an MTA the capture buffer came back stale: the same packet again and again
+    static void Report(long elapsed, int packets, int frames, int silent, int zero, int discontinuities, int timestampErrors)
+    {
+        Console.Error.WriteLine("wasapi elapsed_ms={0} packets={1} frames={2} silent_frames={3} zero_frames_unflagged={4} discontinuities={5} timestamp_errors={6}",
+                                elapsed, packets, frames, silent, zero, discontinuities, timestampErrors);
+    }
+
     static int Main(string[] a)
     {
         string mode = "auto", device = "";
@@ -126,6 +132,7 @@ static class MicCapture
             else if (a[i] == "--device") device = a[i + 1];
         }
         var stdout = Console.OpenStandardOutput();
+        bool headerSent = false;
         try
         {
             var en = (IMMDeviceEnumerator)new MMDeviceEnumerator();
@@ -162,24 +169,51 @@ static class MicCapture
             var head = System.Text.Encoding.UTF8.GetBytes(rate + " " + ch + " " + mode + " " + name + "\n");
             stdout.Write(head, 0, head.Length);
             stdout.Flush();
+            headerSent = true;
             bool run = true;
             new Thread(() => { try { Console.OpenStandardInput().Read(new byte[1], 0, 1); } catch { } run = false; }) { IsBackground = true }.Start();
             Check(ac.Start(), "Start");
             var buf = new byte[0];
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            long reportAt = 1000;
+            int packets = 0, totalFrames = 0, silentFrames = 0, zeroFrames = 0, discontinuities = 0, timestampErrors = 0;
             while (run)
             {
                 int next;
                 Check(cap.GetNextPacketSize(out next), "GetNextPacketSize");  // fails when the device goes away
+                long elapsed = clock.ElapsedMilliseconds;
+                if (elapsed >= reportAt)
+                {
+                    Report(elapsed, packets, totalFrames, silentFrames, zeroFrames, discontinuities, timestampErrors);
+                    reportAt = elapsed + 1000;
+                    packets = totalFrames = silentFrames = zeroFrames = discontinuities = timestampErrors = 0;
+                }
                 if (next == 0) { Thread.Sleep(5); continue; }
                 IntPtr data; int frames, flags; long pos, qpc;
                 Check(cap.GetBuffer(out data, out frames, out flags, out pos, out qpc), "GetBuffer");
                 int bytes = frames * ch * 4;
                 if (buf.Length < bytes) buf = new byte[bytes];
-                if ((flags & 2) != 0) Array.Clear(buf, 0, bytes); else Marshal.Copy(data, buf, 0, bytes);  // 2 = silent
-                cap.ReleaseBuffer(frames);
+                if ((flags & 2) != 0)
+                {
+                    silentFrames += frames;
+                    Array.Clear(buf, 0, bytes);
+                }
+                else
+                {
+                    Marshal.Copy(data, buf, 0, bytes);
+                    int sampleByte = 0;
+                    while (sampleByte < bytes && buf[sampleByte] == 0) sampleByte++;
+                    if (sampleByte == bytes) zeroFrames += frames;
+                }
+                packets++;
+                totalFrames += frames;
+                if ((flags & 1) != 0) discontinuities++;
+                if ((flags & 4) != 0) timestampErrors++;
+                Check(cap.ReleaseBuffer(frames), "ReleaseBuffer");
                 stdout.Write(buf, 0, bytes);
                 stdout.Flush();
             }
+            if (packets > 0) Report(clock.ElapsedMilliseconds, packets, totalFrames, silentFrames, zeroFrames, discontinuities, timestampErrors);
             ac.Stop();
             return 0;
         }
@@ -188,9 +222,13 @@ static class MicCapture
         {
             try
             {
-                var msg = System.Text.Encoding.UTF8.GetBytes("ERR " + e.Message.Replace("\n", " ") + "\n");
-                stdout.Write(msg, 0, msg.Length);
-                stdout.Flush();
+                if (headerSent) Console.Error.WriteLine("capture_error " + e.Message.Replace("\n", " "));
+                else
+                {
+                    var msg = System.Text.Encoding.UTF8.GetBytes("ERR " + e.Message.Replace("\n", " ") + "\n");
+                    stdout.Write(msg, 0, msg.Length);
+                    stdout.Flush();
+                }
             }
             catch { }
             return 1;
