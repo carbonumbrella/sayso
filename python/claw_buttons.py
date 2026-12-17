@@ -137,7 +137,37 @@ def write():
         c.set_(CLAW_FW_KEYBOARD, True)
     time.sleep(0.5)
     after = state()
+    if after.get("same"):
+        voice_settings.put("claw_buttons_managed", True)
     return {"ok": bool(after.get("same")), **after}
+
+
+def ensure_global_buttons(log=print):
+    """Restore global M1/M2 and firmware keyboard mode after reboot when ClawTweaks resets them.
+    Only writes when no game is running and buttons are blank (or already ours, e.g. only fw_keyboard dropped).
+    Returns True if buttons/mode were restored."""
+    if not (voice_settings.get("claw_buttons_managed") or voice_settings.get("claw_buttons_auto")):
+        return False
+    st = state()
+    if not st.get("reachable") or st.get("game"):
+        return False
+    if st.get("same") and st.get("fw_keyboard"):
+        return False
+    if not st.get("free"):
+        return False  # user mapped a different action to M1/M2: never overwrite it
+    import _claw_ipc as c
+    changed = False
+    if not st.get("same"):
+        if not _write_ours(c):
+            return False
+        changed = True
+    if not st.get("fw_keyboard"):
+        c.set_(CLAW_FW_KEYBOARD, True)
+        changed = True
+    if changed:
+        names = "/".join(st["want"].keys())
+        log(f"claw buttons: restored global {names} after reset/reboot")
+    return changed
 
 
 # ---- the "new game profiles" switch (setting claw_buttons_auto, on after the wizard set the buttons)

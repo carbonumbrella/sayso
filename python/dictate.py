@@ -72,26 +72,36 @@ def _crashed_on():
         return None
 
 
+def _is_gigaam(model_dir):
+    return os.path.isfile(os.path.join(model_dir, "encoder_static.xml"))
+
+
+def _load_stt(model_dir, device):
+    cache = _cache_dir(model_dir)
+    if _is_gigaam(model_dir):
+        import gigaam_stt
+        return gigaam_stt.GigaAMPipeline(model_dir, device, cache_dir=cache)
+    return ov_genai.WhisperPipeline(model_dir, device, CACHE_DIR=cache)
+
+
 def _model_for(device):
     """Setting stt_model (voice_settings.WHISPER): the chosen model when it is downloaded, else another one that is,
-    small first. The NPU build of turbo is used only once compiled (NPU_READY): until then small runs and
+    gigaam-v4 first. The NPU build of turbo is used only once compiled (NPU_READY): until then gigaam-v4 runs and
     _prepare_npu() compiles it in the background (~6 min the first time)."""
     if os.environ.get("DICTATE_MODEL"):
         return os.path.join(HERE, os.environ["DICTATE_MODEL"])
     want = _vs.whisper_key(_vs.get("stt_model"), device)
-    order = [want] + [k for k in ("small", "turbo") if k != want and device in _vs.WHISPER[k]["devices"]]
+    order = [want] + [k for k in ("gigaam-v4", "turbo") if k != want and device in _vs.WHISPER[k]["devices"]]
     for key in order:
         if _vs.whisper_complete(key) and (key != "turbo-npu" or os.path.exists(_npu_ready(key))):
             return _vs.whisper_dir(key)
-    if _vs.whisper_complete("turbo-npu") and device == "NPU":  # no small to dictate meanwhile: compile while loading
+    if _vs.whisper_complete("turbo-npu") and device == "NPU":  # no gigaam-v4 to dictate meanwhile: compile while loading
         return _vs.whisper_dir("turbo-npu")
-    return None  # nothing downloaded for this device (it used to load the missing small and restart in a loop)
+    return None  # nothing downloaded for this device
 
 
 def _cache_dir(model):
-    # small keeps the old shared folder; other models one of their own (removed together with the model)
-    name = os.path.basename(model)
-    return os.path.join(HERE, "npu_cache") if "small" in name else os.path.join(HERE, "npu_cache", name)
+    return os.path.join(HERE, "npu_cache", os.path.basename(model))
 
 
 def _npu_ready(key):
@@ -126,7 +136,8 @@ HOTKEYS = voice_settings.hotkeys()
 
 user32 = ctypes.windll.user32
 
-print(f"loading Whisper on {DEVICE} ...", flush=True)
+_engine_name = "GigaAM-v4" if _is_gigaam(MODEL) else "Whisper"
+print(f"loading {_engine_name} on {DEVICE} ...", flush=True)
 _compiling = os.path.basename(MODEL) == os.path.basename(_vs.whisper_dir("turbo-npu")) and \
     not os.path.exists(_npu_ready("turbo-npu"))
 if _compiling:  # the first load compiles it (~6 min): Settings says so meanwhile
@@ -137,25 +148,25 @@ if _noted:
     with open(LOADING_FILE, "w") as _f:
         _f.write(DEVICE)
 try:
-    pipe = ov_genai.WhisperPipeline(MODEL, DEVICE, CACHE_DIR=_cache_dir(MODEL))
+    pipe = _load_stt(MODEL, DEVICE)
 except Exception as e:  # an old NPU/GPU driver: fall back instead of leaving the user without dictation
-    print(f"Whisper on {DEVICE} failed ({e!r}), falling back", flush=True)
+    print(f"{_engine_name} on {DEVICE} failed ({e!r}), falling back", flush=True)
     for DEVICE in [d for d in ("GPU", "CPU") if d != DEVICE]:
         try:
             MODEL = _model_for(DEVICE)
             if MODEL is None:
                 raise RuntimeError(f"no downloaded model for {DEVICE}")
-            pipe = ov_genai.WhisperPipeline(MODEL, DEVICE, CACHE_DIR=_cache_dir(MODEL))
+            pipe = _load_stt(MODEL, DEVICE)
             break
         except Exception as e2:
-            print(f"Whisper on {DEVICE} failed too ({e2!r})", flush=True)
+            print(f"{_engine_name} on {DEVICE} failed too ({e2!r})", flush=True)
     else:
         raise
 if _noted:  # loaded: not a crash. A note we skipped (previous crash) stays, the uninstaller removes it
     os.remove(LOADING_FILE)
 if _compiling and DEVICE == "NPU":  # compiled at this load: _prepare_npu must not do it again
     open(_npu_ready("turbo-npu"), "w").write("ok")
-print(f"Whisper {os.path.basename(MODEL)} on {DEVICE}, language {LANG or 'auto'}", flush=True)
+print(f"{_engine_name} {os.path.basename(MODEL)} on {DEVICE}, language {LANG or 'auto'}", flush=True)
 whisper_lock = threading.Lock()  # hotkey recordings and the wake listener share one pipeline
 
 
@@ -1193,15 +1204,19 @@ threading.Thread(target=duck_worker, daemon=True).start()
 
 
 def claw_profiles_worker():
-    """Setting claw_buttons_auto: M1/M2 into the gamepad profile ClawTweaks makes (blank) for each new game profile."""
+    """Keep global M1/M2 (when managed) and new game gamepad profiles (claw_buttons_auto) mapped in ClawTweaks."""
     try:
         import claw_buttons
     except Exception as e:
         print(f"claw buttons unavailable: {e!r}", flush=True)
         return
+    delay = 3
     while True:
-        time.sleep(10)
+        time.sleep(delay)
+        delay = 10
         try:
+            if claw_buttons.ensure_global_buttons(lambda m: print(m, flush=True)):
+                ov("info", _vs.T("Задние кнопки M1/M2 восстановлены", "Back buttons M1/M2 restored"), "ClawTweaks", 4000)
             game = claw_buttons.fill_new_game_profiles(lambda m: print(m, flush=True))
             if game:
                 ov("info", _vs.T(f"Кнопки M1 и M2 добавлены в профиль геймпада игры {game}",

@@ -4,10 +4,10 @@
 #   -WithNpu     also the packages of the optional Gemma NPU server
 #   -SkipModel   do not download the Whisper model (tests)
 #   -Minimal     dictation only: the assistant stays off until it is turned on in the settings
-#   -Model       Whisper size: auto (by the hardware), small or turbo
+#   -Model       Speech model: auto, gigaam-v4 (default) or turbo
 # Log: <AppDir>\bootstrap.log. Exit code 0 = ready.
 param([Parameter(Mandatory = $true)][string]$AppDir, [switch]$WithNpu, [switch]$SkipModel, [switch]$Minimal,
-      [ValidateSet('auto', 'small', 'turbo')][string]$Model = 'auto')
+      [ValidateSet('auto', 'gigaam-v4', 'turbo')][string]$Model = 'gigaam-v4')
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $log = Join-Path $AppDir 'bootstrap.log'

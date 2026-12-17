@@ -192,8 +192,6 @@ namespace ClawVoice
             SttAskCancel.Click += (_, _) => SttAskClose();
             foreach (var (rb, dev) in new[] { (LlmDevAuto, "auto"), (LlmDevNpu, "NPU"), (LlmDevGpu, "GPU"), (LlmDevCpu, "CPU") })
                 rb.Click += (_, _) => ChooseLlmDevice(dev);
-            foreach (var (rb, size) in new[] { (SttAuto, "auto"), (SttSmall, "small"), (SttTurbo, "turbo") })
-                rb.Click += async (_, _) => await SwitchStt(size, null);
             AddAppFolderBtn.Click += async (_, _) => await AddAppFolder();
             ExportBtn.Click += (_, _) => Export();
             ImportBtn.Click += (_, _) => Import();
@@ -299,8 +297,6 @@ namespace ClawVoice
             MicFxHint();
             string dev = (string?)s["stt_device"] ?? "auto";
             (dev == "NPU" ? DevNpu : dev == "GPU" ? DevGpu : dev == "CPU" ? DevCpu : DevAuto).IsChecked = true;
-            string stt = (string?)s["stt_model"] ?? "auto";
-            (stt == "small" ? SttSmall : stt == "turbo" ? SttTurbo : SttAuto).IsChecked = true;
             Gate();
             var llm = s["llm"] as JsonObject ?? new JsonObject();
             string prov = (string?)llm["provider"] ?? "none";
@@ -1034,16 +1030,16 @@ namespace ClawVoice
         /// <summary>The device dictation runs on now (stt_state.json), else what the hardware check recommends.</summary>
         string RunningDevice() => (string?)(_models["state"] as JsonObject)?["device"] ?? (_hasNpu ? "NPU" : "CPU");
 
-        /// <summary>The catalog key a size needs on a device: the same rule as voice_settings.whisper_key.</summary>
+        /// <summary>The catalog key a model needs on a device: the same rule as voice_settings.whisper_key.</summary>
         static string SttKey(string size, string device)
         {
-            if (size is not ("small" or "turbo")) size = device == "GPU" ? "turbo" : "small";
-            return size == "turbo" && device == "NPU" ? "turbo-npu" : size;
+            if (size == "turbo") return device == "NPU" ? "turbo-npu" : "turbo";
+            return "gigaam-v4";
         }
 
         static (string Key, string Title, string ShortTitle, string Note)[] GetModelCatalog() => new[]
         {
-            ("small", Lang.S("Str_ModSmallTitle"), Lang.S("Str_ModSmallShort"), Lang.S("Str_ModSmallNote")),
+            ("gigaam-v4", Lang.S("Str_ModGigaamTitle"), Lang.S("Str_ModGigaamShort"), Lang.S("Str_ModGigaamNote")),
             ("turbo", Lang.S("Str_ModTurboTitle"), Lang.S("Str_ModTurboShort"), Lang.S("Str_ModTurboNote")),
             ("turbo-npu", Lang.S("Str_ModTurboNpuTitle"), Lang.S("Str_ModTurboShort"), Lang.S("Str_ModTurboNpuNote")),
             ("gemma", Lang.S("Str_ModGemmaTitle"), "Gemma 3 4B", Lang.S("Str_ModGemmaNote")),
@@ -1073,20 +1069,32 @@ namespace ClawVoice
                 sub.SetResourceReference(TextBlock.ForegroundProperty, "Sub");
                 texts.Children.Add(sub);
                 row.Children.Add(texts);
+                var btns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                string k = key, dir = (string?)mi["dir"] ?? "";
+                int mb = (int?)mi["mb"] ?? 0;
+                if (installed && k != "gemma" && preparing != k)
+                {
+                    var useBtn = new Button { Style = (Style)FindResource("Flat"), Height = 30, FontSize = 12,
+                                              Content = active ? Lang.S("Str_Selected") : Lang.S("Str_Select"),
+                                              Margin = new Thickness(0, 0, 6, 0),
+                                              IsEnabled = !active && !_modelBusy && !_restarting };
+                    string size = k == "turbo-npu" ? "turbo" : k;
+                    useBtn.Click += async (_, _) => await SwitchStt(size, null);
+                    btns.Children.Add(useBtn);
+                }
                 var btn = new Button { Style = (Style)FindResource("Flat"), Height = 30, FontSize = 12, VerticalAlignment = VerticalAlignment.Center,
                                        Content = installed ? Lang.S("Str_Delete") : Lang.S("Str_Download"), IsEnabled = !_modelBusy && !active && preparing != key };
                 if (active) btn.ToolTip = Lang.S("Str_ModActiveTip");
-                Grid.SetColumn(btn, 1);
                 _modelBtn[key] = btn;
-                string k = key, dir = (string?)mi["dir"] ?? "";
-                int mb = (int?)mi["mb"] ?? 0;
                 btn.Click += async (_, _) =>
                 {
                     if (installed) await RemoveModel(k, title);
                     else if (k == "gemma") { TabModel.IsChecked = true; ProvNpu.IsChecked = true; ModelFields(); }
                     else await DownloadModel(k, dir, mb);
                 };
-                row.Children.Add(btn);
+                btns.Children.Add(btn);
+                Grid.SetColumn(btns, 1);
+                row.Children.Add(btns);
                 ModelRows.Children.Add(row);
             }
         }
@@ -1189,35 +1197,34 @@ namespace ClawVoice
         string SttStateText(JsonNode state)
         {
             static string Where(string? d) => d switch { "GPU" => Lang.T("видеокарте", "GPU"), "CPU" => Lang.T("процессоре", "CPU"), _ => "NPU" };
-            static string Model(string? dir) => (dir ?? "").Contains("small") ? Lang.T("быстрая модель", "fast model") : Lang.T("точная модель", "accurate model");
+            static string Model(string? dir) => (dir ?? "").Contains("gigaam") ? "GigaAM v4" : "Whisper turbo";
             string dev = (string?)state["device"] ?? "", model = (string?)state["model"] ?? "";
             if ((string?)state["error"] == "no_model")
                 return Lang.F("Str_SttNoModel", dev == "GPU" ? Lang.T("видеокарты", "GPU") : dev == "CPU" ? Lang.T("процессора", "CPU") : "NPU");
             if ((string?)state["preparing"] == "turbo-npu")
-                return model.Contains("small") ? Lang.S("Str_SttPrepSmall") : Lang.S("Str_SttPrepWait");
+                return Lang.S("Str_SttPrepWait");
             string chosen = (string?)Read()["stt_device"] ?? "auto";
             string moved = chosen != "auto" && chosen != dev ? Lang.F("Str_SttMoved", Where(chosen)) : "";
             return Lang.F("Str_SttReady", Model(model), Where(dev), moved);
         }
 
-        /// <summary>The size and device radio buttons from the saved settings.</summary>
+        /// <summary>The device radio button from the saved settings.</summary>
         void ShowSttChoice()
         {
             var s = Read();
-            string stt = (string?)s["stt_model"] ?? "auto", dev = (string?)s["stt_device"] ?? "auto";
-            (stt == "small" ? SttSmall : stt == "turbo" ? SttTurbo : SttAuto).IsChecked = true;
+            string dev = (string?)s["stt_device"] ?? "auto";
             (dev == "NPU" ? DevNpu : dev == "GPU" ? DevGpu : dev == "CPU" ? DevCpu : DevAuto).IsChecked = true;
         }
 
         bool _restarting;
 
         /// <summary>Restart dictation and show that it is not working meanwhile: a ticking "Перезапускаю…" until dictate.py
-        /// writes stt_state.json with the model it loaded (up to 2 min), the device and model choices locked.</summary>
+        /// writes stt_state.json with the model it loaded (up to 2 min), the device choices locked.</summary>
         async Task RestartAndWait(TextBlock status)
         {
             if (_restarting) return;
             _restarting = true;
-            var locked = new UIElement[] { DevAuto, DevNpu, DevGpu, DevCpu, SttAuto, SttSmall, SttTurbo };
+            var locked = new UIElement[] { DevAuto, DevNpu, DevGpu, DevCpu };
             foreach (var e in locked) e.IsEnabled = false;
             string file = Path.Combine(Stack.Dir, "stt_state.json");
             DateTime since = DateTime.Now;

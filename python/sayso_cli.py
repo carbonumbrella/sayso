@@ -224,17 +224,50 @@ def gemma_download(token):
 
 
 def download(key="auto"):
-    """A Whisper model by catalog key; "auto" (the installer) = the one setting stt_model wants on this PC's device."""
+    """A speech model by catalog key; "auto" (the installer) = the one setting stt_model wants on this PC's device."""
     if key not in voice_settings.WHISPER:
         key = voice_settings.whisper_key(voice_settings.get("stt_model"), hw()["recommend"])
-    if key == "turbo-npu" and not voice_settings.whisper_complete("small"):
-        download("small")  # small dictates while turbo is compiled for the NPU (~6 min the first time)
     dest = voice_settings.whisper_dir(key)
     if not voice_settings.whisper_complete(key):
-        snapshot_watched(voice_settings.WHISPER[key]["repo"], dest, key, voice_settings.WHISPER[key]["mb"])
+        url = voice_settings.WHISPER[key].get("url")
+        if url:
+            _download_zip(url, dest, key, voice_settings.WHISPER[key]["mb"])
+        else:
+            repo = voice_settings.WHISPER[key].get("repo")
+            if not repo:
+                raise RuntimeError("no download source configured for " + key)
+            snapshot_watched(repo, dest, key, voice_settings.WHISPER[key]["mb"])
         if not voice_settings.whisper_complete(key):
             raise RuntimeError("the model download is incomplete")
     return {"model": dest, "key": key}
+
+
+def _download_zip(url, dest, key, total_mb):
+    """Download a model .zip archive (e.g. from GitHub Releases) with progress tracking and extract it."""
+    import tempfile, urllib.request, zipfile
+    os.makedirs(dest, exist_ok=True)
+    tmp_zip = os.path.join(tempfile.gettempdir(), f"sayso_{key}.zip")
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "SaySo/0.3"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            total = int(r.headers.get("Content-Length") or (total_mb << 20))
+            done_bytes = 0
+            with open(tmp_zip, "wb") as f:
+                while True:
+                    chunk = r.read(256 * 1024)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    done_bytes += len(chunk)
+                    _progress(key, done_bytes // (1 << 20), max(1, total // (1 << 20)))
+        with zipfile.ZipFile(tmp_zip, "r") as zf:
+            zf.extractall(dest)
+    finally:
+        for p in (tmp_zip, PROGRESS_FILE):
+            try:
+                os.remove(p)
+            except OSError:
+                pass
 
 
 def prepare():
@@ -248,15 +281,18 @@ def prepare():
         return {"skipped": dev}
     key = voice_settings.whisper_key(voice_settings.get("stt_model"), "NPU")
     if key == "turbo-npu":
-        key = "small"
+        return {"skipped": "turbo-npu"}
     if not voice_settings.whisper_complete(key):
         return {"skipped": key}
     model = voice_settings.whisper_dir(key)
-    cache = os.path.join(HERE, "npu_cache") if "small" in os.path.basename(model) else \
-        os.path.join(HERE, "npu_cache", os.path.basename(model))
-    import openvino_genai as og
+    cache = os.path.join(HERE, "npu_cache", os.path.basename(model))
     t = time.time()
-    og.WhisperPipeline(model, "NPU", CACHE_DIR=cache)
+    if voice_settings.WHISPER[key].get("engine") == "gigaam":
+        import gigaam_stt
+        gigaam_stt.GigaAMPipeline(model, "NPU", cache_dir=cache)
+    else:
+        import openvino_genai as og
+        og.WhisperPipeline(model, "NPU", CACHE_DIR=cache)
     return {"prepared": key, "seconds": round(time.time() - t, 1)}
 
 
@@ -385,14 +421,14 @@ def main(argv):
             return out(prepare())
         if cmd == "download":
             return out(download(args[0] if args else "auto"))
-        if cmd == "setup":  # setup <full|minimal> <auto|small|turbo>: the installer's choices
+        if cmd == "setup":  # setup <full|minimal> <auto|gigaam-v4|turbo>: the installer's choices
             # every update runs this again: "minimal" turns the assistant off only on a fresh profile, never one the
             # user has turned on since (each update over a minimal install switched it off again)
             fresh = "assistant" not in voice_settings.load_raw()
             if args[0] != "minimal" or fresh:
                 voice_settings.put("assistant", args[0] != "minimal")
-            if len(args) > 1 and args[1] in ("small", "turbo"):  # auto keeps the user's earlier choice
-                voice_settings.put("stt_model", args[1])
+            if len(args) > 1 and args[1] in ("gigaam-v4", "turbo", "small"):  # auto keeps the user's earlier choice
+                voice_settings.put("stt_model", "gigaam-v4" if args[1] == "small" else args[1])
             return out({"ok": True})
         if cmd == "tts-install":
             return out(tts_install(args[0] if args else "cpu"))

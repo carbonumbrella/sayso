@@ -510,17 +510,6 @@
           <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="24"/><ColumnDefinition/></Grid.ColumnDefinitions>
           <StackPanel>
             <StackPanel Orientation="Horizontal" Margin="4,14,0,6">
-              <TextBlock Text="{DynamicResource Str_SecStt}" Style="{StaticResource Label}" Margin="0"/>
-              <local:HelpTip Text="{DynamicResource Str_SttTip}"/>
-            </StackPanel>
-            <Border Style="{StaticResource SegBox}">
-              <UniformGrid Rows="1">
-                <RadioButton x:Name="SttAuto" Content="{DynamicResource Str_Auto}" GroupName="stt" Style="{StaticResource Seg}"/>
-                <RadioButton x:Name="SttSmall" Content="{DynamicResource Str_SttSmall}" GroupName="stt" Style="{StaticResource Seg}"/>
-                <RadioButton x:Name="SttTurbo" Content="{DynamicResource Str_SttTurbo}" GroupName="stt" Style="{StaticResource Seg}"/>
-              </UniformGrid>
-            </Border>
-            <StackPanel Orientation="Horizontal" Margin="4,14,0,6">
               <TextBlock Text="{DynamicResource Str_SecSttDev}" Style="{StaticResource Label}" Margin="0"/>
               <local:HelpTip Text="{DynamicResource Str_SttDevTip}"/>
             </StackPanel>

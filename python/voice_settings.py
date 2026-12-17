@@ -49,28 +49,38 @@ def gemma_dir():
 # The Lunar Lake NPU loses the device on every int8 build of turbo, so the NPU gets its own fp16 build
 # (first compile ~6 min, then cached).
 WHISPER = {
-    "small": {"repo": "OpenVINO/whisper-small-int8-ov", "mb": 244, "devices": ("NPU", "GPU", "CPU")},
+    "gigaam-v4": {
+        "dir": "gigaam-v4-rnnt-ov",
+        "repo": "",
+        "url": "https://github.com/carbonumbrella/sayso/releases/download/models-gigaam-v4/gigaam-v4-rnnt-ov.zip",
+        "mb": 481,
+        "devices": ("NPU", "GPU", "CPU"),
+        "engine": "gigaam",
+    },
     "turbo": {"repo": "OpenVINO/whisper-large-v3-turbo-int8-ov", "mb": 789, "devices": ("GPU", "CPU")},
     "turbo-npu": {"repo": "OpenVINO/whisper-large-v3-turbo-fp16-ov", "mb": 1552, "devices": ("NPU",)},
 }
 WHISPER_FILES = [f"openvino_{p}_model.{e}" for p in ("encoder", "decoder") for e in ("xml", "bin")] + \
                 [f"openvino_{p}.{e}" for p in ("tokenizer", "detokenizer") for e in ("xml", "bin")]
+GIGAAM_FILES = ["encoder_static.xml", "encoder_static.bin", "e2e_decoder.npz", "frontend.npz", "e2e_vocab.json"]
 
 
 def whisper_dir(key):
-    return os.path.join(HERE, WHISPER[key]["repo"].split("/")[1])
+    w = WHISPER[key]
+    return os.path.join(HERE, w.get("dir") or w["repo"].split("/")[1])
 
 
 def whisper_complete(key):
     """All files there: an interrupted download leaves the folder half full."""
-    return all(os.path.isfile(os.path.join(whisper_dir(key), f)) for f in WHISPER_FILES)
+    files = GIGAAM_FILES if WHISPER[key].get("engine") == "gigaam" else WHISPER_FILES
+    return all(os.path.isfile(os.path.join(whisper_dir(key), f)) for f in files)
 
 
 def whisper_key(size, device):
-    """Catalog entry for a size ("small" / "turbo" / "auto") on a device."""
-    if size not in ("small", "turbo"):
-        size = "turbo" if device == "GPU" else "small"
-    return "turbo-npu" if size == "turbo" and device == "NPU" else size
+    """Catalog entry for a model ("gigaam-v4" / "turbo" / "auto") on a device."""
+    if size == "turbo":
+        return "turbo-npu" if device == "NPU" else "turbo"
+    return "gigaam-v4"
 
 
 def assistant_on():
@@ -111,7 +121,7 @@ DEFAULTS = {
     "offline": False,                        # no web search, weather, Wikipedia, cloud model
     "mic_device": "",                        # input device name ("" = system default)
     "stt_device": "auto",                    # auto | NPU | GPU | CPU
-    "stt_model": "auto",                     # auto | small | turbo (see WHISPER)
+    "stt_model": "auto",                     # auto | gigaam-v4 | turbo (see WHISPER)
     "assistant": True,                       # False = dictation only (installer's minimal setup)
     "plugins_disabled": [],
     "screenshot_clipboard": True,            # every screenshot is also copied to the clipboard
