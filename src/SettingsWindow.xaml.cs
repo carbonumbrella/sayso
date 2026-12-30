@@ -18,7 +18,8 @@ namespace ClawVoice
     /// microphone and speech device restart the dictation; secrets go to the DPAPI file via sayso_cli.</summary>
     public partial class SettingsWindow : Window
     {
-        bool _loading, _gemmaBusy;
+        bool _loading;
+        int _beepSeq;
         readonly ClawButtonsPanel _clawButtons = new();  // offers to put the new hotkeys on M1/M2 after a change
         readonly DispatcherTimer _tick = new() { Interval = TimeSpan.FromSeconds(1) };
         App AppRef => (App)Application.Current;
@@ -31,16 +32,15 @@ namespace ClawVoice
             CloseBtn.Click += (_, _) => Close();
             // closing destroys the window (App makes a new one on show): a hidden WPF window keeps its pages'
             // memory. Only a download in progress keeps it, hidden, so its progress and result are not lost.
-            Closing += (_, e) => { if (_modelBusy || _gemmaBusy) { e.Cancel = true; Hide(); } };
+            Closing += (_, e) => { if (_modelBusy) { e.Cancel = true; Hide(); } };
             foreach (var (tab, page) in Tabs()) tab.Checked += (_, _) => ShowPage(page);
 
             // main
             DictationSwitch.Click += (_, _) => { bool on = DictationSwitch.IsChecked == true; Task.Run(() => AppRef.SetDictation(on)); };
-            GemmaSwitch.Click += (_, _) => { bool on = GemmaSwitch.IsChecked == true; Task.Run(() => AppRef.SetGemma(on)); };
             ListenSwitch.Click += (_, _) => Stack.Listening = ListenSwitch.IsChecked == true;
             foreach (var (rb, mode) in new[] { (MicReadyAlways, "always"), (MicReadyLinger, "linger"), (MicReadyPress, "press") })
                 rb.Click += (_, _) => { Set("mic_ready", mode); MicReadyShow(); States(); };
-            BeepSwitch.Click += (_, _) => Set("beeps", BeepSwitch.IsChecked == true);
+            BeepSwitch.Click += (_, _) => { Set("beeps", BeepSwitch.IsChecked == true); BeepGate(); };
             SpeakSwitch.Click += (_, _) => { Set("speak_answers", SpeakSwitch.IsChecked == true); SpeakGate(); };
             SpeakCmdSwitch.Click += (_, _) => { Set("speak_commands", SpeakCmdSwitch.IsChecked == true); SpeakGate(); };
             LogSwitch.Click += (_, _) =>
@@ -60,6 +60,13 @@ namespace ClawVoice
             };
             ToModelLink.Click += (_, _) => TabModel.IsChecked = true;
             ToVoiceLink.Click += (_, _) => TabVoice.IsChecked = true;
+            SttContextSaveBtn.Click += (_, _) =>
+            {
+                string val = SttContextBox.Text.Trim();
+                Set("stt_context", val);
+                SttContextHint.Text = Lang.S("Str_SttCtxSaved");
+                Toast(Lang.S("Str_SttCtxSaved"), true);
+            };
             CommandsBtn.Click += (_, _) => AppRef.ShowCommands();
             AmbiBtn.Click += (_, _) => App.OpenAmbilight();
             AmbiBtn.Visibility = App.AmbilightInstalled ? Visibility.Visible : Visibility.Collapsed;
@@ -118,6 +125,9 @@ namespace ClawVoice
             Activated += (_, _) => MicFxHint();  // back from the Windows sound settings
             ClawButtonsHost.Content = _clawButtons;
             FollowSlider.ValueChanged += (_, _) => { Labels(); if (!_loading) Set("follow_sec", (int)FollowSlider.Value); };
+            BeepVolSlider.ValueChanged += (_, _) => { Labels(); if (!_loading) Set("beep_volume", (int)BeepVolSlider.Value); };
+            BeepVolSlider.PreviewMouseLeftButtonUp += (_, _) => Dispatcher.BeginInvoke(() => PreviewBeep((int)BeepVolSlider.Value));
+            BeepVolSlider.KeyUp += (_, e) => { if (e.Key is Key.Left or Key.Right or Key.Up or Key.Down or Key.PageUp or Key.PageDown or Key.Home or Key.End) PreviewBeep((int)BeepVolSlider.Value); };
             RateSlider.ValueChanged += (_, _) => { Labels(); if (!_loading) Set("tts_rate", (int)RateSlider.Value); };
             VolumeSlider.ValueChanged += (_, _) => { Labels(); if (!_loading) Set("tts_volume", (int)VolumeSlider.Value); };
             VoiceBox.SelectionChanged += (_, _) =>
@@ -140,16 +150,10 @@ namespace ClawVoice
 
             // model
             // another variant: the last check's "Ответила за 1.0 с" belonged to the old one
-            foreach (var rb in new[] { ProvNone, ProvNpu, ProvServer, ProvCloud }) rb.Click += (_, _) => { ModelStatus.Text = ""; ModelFields(); };
-            // "Скачать Gemma" needs the token first: grey until one is pasted
-            HfTokenBox.PasswordChanged += (_, _) => GemmaGetBtn.IsEnabled = HfTokenBox.Password.Trim().Length > 0;
-            GemmaGetBtn.IsEnabled = false;
+            foreach (var rb in new[] { ProvNone, ProvServer, ProvCloud }) rb.Click += (_, _) => { ModelStatus.Text = ""; ModelFields(); };
             ModelSaveBtn.Click += (_, _) => SaveModel();
             ModelTestBtn.Click += async (_, _) => await TestModel();
             GeminiKeyBtn.Click += (_, _) => Stack.Open("https://aistudio.google.com/apikey");
-            GemmaHowBtn.Click += (_, _) => Stack.Open(GuideUrl() + (Lang.IsRu ? "#gemma-на-этом-компьютере" : ""));
-            GemmaGetBtn.Click += async (_, _) => await GetGemma();
-            _ = DetectNpu();
             OfflineSwitch.Click += (_, _) => { Set("offline", OfflineSwitch.IsChecked == true); OfflineGate(); ModelFields(); ShowModelNow(); };
             CityBtn.Click += async (_, _) => await SetCity();
             CityBox.KeyDown += async (_, e) => { if (e.Key == Key.Return) await SetCity(); };
@@ -186,12 +190,6 @@ namespace ClawVoice
             PlugFolderBtn.Click += (_, _) => { Directory.CreateDirectory(Stack.UserPluginsDir); Stack.Open(Stack.UserPluginsDir); };
 
             // system
-            foreach (var (rb, dev) in new[] { (DevAuto, "auto"), (DevNpu, "NPU"), (DevGpu, "GPU"), (DevCpu, "CPU") })
-                rb.Click += async (_, _) => await SwitchStt(null, dev);
-            SttAskGet.Click += async (_, _) => await SttAskDownload();
-            SttAskCancel.Click += (_, _) => SttAskClose();
-            foreach (var (rb, dev) in new[] { (LlmDevAuto, "auto"), (LlmDevNpu, "NPU"), (LlmDevGpu, "GPU"), (LlmDevCpu, "CPU") })
-                rb.Click += (_, _) => ChooseLlmDevice(dev);
             AddAppFolderBtn.Click += async (_, _) => await AddAppFolder();
             ExportBtn.Click += (_, _) => Export();
             ImportBtn.Click += (_, _) => Import();
@@ -284,6 +282,8 @@ namespace ClawVoice
             VolumeSlider.Value = (double?)s["tts_volume"] ?? 100;
             MicReadyShow();
             BeepSwitch.IsChecked = (bool?)s["beeps"] ?? true;
+            BeepVolSlider.Value = (double?)s["beep_volume"] ?? 100;
+            BeepGate();
             LogSwitch.IsChecked = LogBtn.IsEnabled = DictationLogOn;
             OfflineSwitch.IsChecked = (bool?)s["offline"] ?? false;
             OfflineGate();
@@ -293,14 +293,17 @@ namespace ClawVoice
             (lang == "en" ? LangEn : lang == "auto" ? LangAuto : LangRu).IsChecked = true;
             string uiLang = Lang.Normalize((string?)s["ui_language"]);
             (uiLang == "ru" ? UiLangRu : uiLang == "en" ? UiLangEn : UiLangAuto).IsChecked = true;
+            SttContextBox.Text = (string?)s["stt_context"] ?? DefaultSttContext;
+            SttContextHint.Text = Lang.S("Str_SttCtxHint");
             ((string?)s["mic_processing"] == "normal" ? MicProcOff : MicProcHw).IsChecked = true;
             MicFxHint();
-            string dev = (string?)s["stt_device"] ?? "auto";
-            (dev == "NPU" ? DevNpu : dev == "GPU" ? DevGpu : dev == "CPU" ? DevCpu : DevAuto).IsChecked = true;
+            SttContextBox.Text = (string?)s["stt_context"] ?? DefaultSttContext;
+            SttContextHint.Text = Lang.S("Str_SttCtxHint");
             Gate();
             var llm = s["llm"] as JsonObject ?? new JsonObject();
             string prov = (string?)llm["provider"] ?? "none";
-            (prov == "none" ? ProvNone : prov == "server" ? ProvServer : prov == "cloud" ? ProvCloud : ProvNpu).IsChecked = true;
+            if (prov == "npu") prov = "none";
+            (prov == "server" ? ProvServer : prov == "cloud" ? ProvCloud : ProvNone).IsChecked = true;
             UrlBox.Text = (string?)llm["url"] ?? "";
             ModelBox.Text = (string?)llm["model"] ?? "";
             ShowModelNow();
@@ -319,8 +322,61 @@ namespace ClawVoice
         void Labels()
         {
             FollowText.Text = FollowSlider.Value == 0 ? Lang.T("выкл", "off") : Lang.T($"{FollowSlider.Value:0} с", $"{FollowSlider.Value:0} s");
+            BeepVolText.Text = $"{BeepVolSlider.Value:0}%";
             RateText.Text = RateSlider.Value > 0 ? $"+{RateSlider.Value:0}" : $"{RateSlider.Value:0}";
             VolumeText.Text = $"{VolumeSlider.Value:0}%";
+        }
+
+        void BeepGate()
+        {
+            bool on = BeepSwitch.IsChecked == true;
+            BeepVolSlider.IsEnabled = on;
+            BeepVolSlider.Opacity = BeepVolLabel.Opacity = BeepVolText.Opacity = on ? 1 : 0.45;
+        }
+
+        void PreviewBeep(int percent)
+        {
+            if (BeepSwitch.IsChecked != true || percent <= 0) return;
+            int seq = ++_beepSeq;
+            Task.Run(() =>
+            {
+                if (seq != _beepSeq) return;
+                try
+                {
+                    const int sr = 44100, ms = 70;
+                    int n = sr * ms / 1000;
+                    double vol = 0.35 * Math.Pow(Math.Clamp(percent, 0, 100) / 100.0, 1.6);
+                    using var msBuf = new MemoryStream(44 + n * 2);
+                    using (var bw = new BinaryWriter(msBuf, System.Text.Encoding.ASCII, leaveOpen: true))
+                    {
+                        bw.Write(System.Text.Encoding.ASCII.GetBytes("RIFF"));
+                        bw.Write(36 + n * 2);
+                        bw.Write(System.Text.Encoding.ASCII.GetBytes("WAVEfmt "));
+                        bw.Write(16);
+                        bw.Write((short)1);
+                        bw.Write((short)1);
+                        bw.Write(sr);
+                        bw.Write(sr * 2);
+                        bw.Write((short)2);
+                        bw.Write((short)16);
+                        bw.Write(System.Text.Encoding.ASCII.GetBytes("data"));
+                        bw.Write(n * 2);
+                        for (int i = 0; i < n; i++)
+                        {
+                            double t = (double)i / sr;
+                            double dur = (double)(n - 1) / sr;
+                            double env = Math.Min(1.0, Math.Min(t, dur - t) / 0.008);
+                            short s = (short)(Math.Sin(2 * Math.PI * 1200 * t) * env * vol * 32767);
+                            bw.Write(s);
+                        }
+                    }
+                    msBuf.Position = 0;
+                    if (seq != _beepSeq) return;
+                    using var sp = new System.Media.SoundPlayer(msBuf);
+                    sp.PlaySync();
+                }
+                catch { }
+            });
         }
 
         void States()
@@ -335,16 +391,6 @@ namespace ClawVoice
             ListenSwitch.IsChecked = listen;
             ListenSub.Text = !always ? Lang.T("Нужен режим «Всегда» у «Микрофона наготове»", "Requires Mic readiness set to Always")
                 : listen ? Lang.T("Слушаю имя, микрофон всегда открыт", "Listening for wake word, mic stays open") : Lang.T("Выключено, зовите кнопкой", "Off, trigger via hotkey");
-            string prov = (string?)(Read()["llm"] as JsonObject)?["provider"] ?? "none";
-            bool npu = prov == "npu";
-            // the switch only loads / unloads the local Gemma: with any other variant it would stay grey for nothing
-            GemmaRow.Visibility = GemmaLine.Visibility = npu ? Visibility.Visible : Visibility.Collapsed;
-            GemmaSwitch.IsEnabled = npu;
-            GemmaTitle.Text = npu ? Lang.T("Gemma загружена", "Gemma loaded") : Lang.T("Языковая модель", "Language model");
-            bool gemma = Stack.GemmaWanted;
-            GemmaSwitch.IsChecked = npu && gemma;
-            GemmaSub.Text = !npu ? (prov == "none" ? Lang.T("Без модели: команды и ответы из интернета", "No model: built-in commands and web answers") : Lang.T("Внешняя модель, настраивается на вкладке «Помощник»", "External model, configured on the Assistant tab"))
-                : App.GemmaLoaded ? Lang.T("В памяти, около 3.8 ГБ. Выключите, чтобы освободить", "In RAM (~3.8 GB). Turn off to free memory") : gemma ? Lang.T("Загружается…", "Loading...") : Lang.T("Выгружена: простые команды работают, разговор нет", "Unloaded: built-in commands work, free chat off");
             StatusText.Text = "";
         }
 
@@ -611,20 +657,15 @@ namespace ClawVoice
             "https://github.com/carbonumbrella/sayso/blob/main/docs/ИНСТРУКЦИЯ.md",
             "https://github.com/carbonumbrella/sayso#readme");
         const string GeminiUrl = "https://generativelanguage.googleapis.com/v1beta/openai", GeminiModel = "gemini-3.5-flash-lite";
-        bool _gemmaHere;
 
         void ModelFields()
         {
             bool external = ProvServer.IsChecked == true || ProvCloud.IsChecked == true;
             ServerFields.Visibility = external ? Visibility.Visible : Visibility.Collapsed;
             GeminiKeyBtn.Visibility = ProvCloud.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-            NpuFields.Visibility = ProvNpu.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-            GemmaState.Text = _gemmaHere ? Lang.S("Str_GemmaHere") : Lang.S("Str_GemmaMissing");
-            GemmaGet.Visibility = _gemmaHere ? Visibility.Collapsed : Visibility.Visible;
             ProvHint.Text = ProvNone.IsChecked == true ? (OfflineSwitch.IsChecked == true  // offline + no model: commands only
                     ? Lang.S("Str_ProvNoneOffline")
                     : Lang.S("Str_ProvNoneOnline"))
-                : ProvNpu.IsChecked == true ? Lang.S("Str_ProvNpuHint")
                 : ProvServer.IsChecked == true ? Lang.S("Str_ProvServerHint")
                 : Lang.S("Str_ProvCloudHint");
             if (ProvServer.IsChecked == true && (string.IsNullOrWhiteSpace(UrlBox.Text) || UrlBox.Text.Contains(":8081")))
@@ -636,55 +677,13 @@ namespace ClawVoice
             }
         }
 
-        /// <summary>"Локально" on every PC (on a CPU it is slow, the hint says so); the NPU option only where there is
-        /// one. Also: is Gemma downloaded.</summary>
-        async Task DetectNpu()
-        {
-            var hw = await Task.Run(() => Stack.Cli("hw"));
-            var m = await Task.Run(() => Stack.Cli("models"));
-            _gemmaHere = (bool?)m["gemma"] == true; SpeakGate();
-            LlmDevNpu.Visibility = (bool?)hw["npu"] == true ? Visibility.Visible : Visibility.Collapsed;
-            string dev = (string?)Read()["llm_device"] ?? "auto";
-            (dev == "NPU" ? LlmDevNpu : dev == "GPU" ? LlmDevGpu : dev == "CPU" ? LlmDevCpu : LlmDevAuto).IsChecked = true;
-            ModelFields();
-        }
-
-        /// <summary>Where the local Gemma runs; a loaded one is reloaded on the new device.</summary>
-        void ChooseLlmDevice(string dev)
-        {
-            Set("llm_device", dev);
-            if (!App.GemmaLoaded && !Stack.GemmaWanted) return;
-            GemmaState.Text = Lang.S("Str_GemmaReloading");
-            Task.Run(() => { AppRef.SetGemma(false); System.Threading.Thread.Sleep(1500); AppRef.SetGemma(true); });
-        }
-
-        async Task GetGemma()
-        {
-            string token = HfTokenBox.Password.Trim();
-            if (token.Length == 0) { GemmaState.Text = Lang.S("Str_PasteHfToken"); return; }
-            GemmaGetBtn.IsEnabled = false;
-            GemmaState.Text = Lang.S("Str_GemmaDl");
-            var progress = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-            progress.Tick += (_, _) => { if (ReadProgress("gemma") is { } p) GemmaState.Text = Lang.F("Str_GemmaDlProg", p); };
-            progress.Start();
-            _gemmaBusy = true;
-            var r = await Task.Run(() => Stack.Cli("gemma-download", token, 3 * 3600 * 1000));
-            _gemmaBusy = false;
-            progress.Stop();
-            HfTokenBox.Password = "";  // (greys the button again: a new try needs the token pasted again)
-            if (r["error"] is { } err) { GemmaState.Text = Lang.F("Str_NotDownloaded", err); return; }
-            _gemmaHere = true;
-            ModelFields();
-        }
-
-        string ProviderKey() => ProvNone.IsChecked == true ? "none" : ProvServer.IsChecked == true ? "server"
-                              : ProvCloud.IsChecked == true ? "cloud" : "npu";
+        string ProviderKey() => ProvServer.IsChecked == true ? "server" : ProvCloud.IsChecked == true ? "cloud" : "none";
 
         void SaveModel()
         {
             string prov = ProviderKey();
-            string url = prov == "npu" ? "http://127.0.0.1:8081" : UrlBox.Text.Trim();
-            Set("llm", new JsonObject { ["provider"] = prov, ["url"] = url, ["model"] = prov == "npu" ? "" : ModelBox.Text.Trim() });
+            string url = prov == "none" ? "" : UrlBox.Text.Trim();
+            Set("llm", new JsonObject { ["provider"] = prov, ["url"] = url, ["model"] = prov == "none" ? "" : ModelBox.Text.Trim() });
             if (KeyBox.Password.Length > 0)
             {
                 var r = Stack.Cli("secret llm_api_key", KeyBox.Password);
@@ -695,20 +694,17 @@ namespace ClawVoice
             Set("assistant", true);  // a dictation-only install gets the assistant once a variant is chosen here
             Gate();
             ShowModelNow();
-            ModelStatus.Text = Lang.S("Str_Saved") + (unlocked ? Lang.S("Str_AssistantOnAdded") : "") +
-                               (prov == "npu" ? Lang.S("Str_GemmaToggleHint") : "");
-            if (prov != "npu" && Stack.GemmaWanted) Task.Run(() => AppRef.SetGemma(false));  // free the NPU memory
+            ModelStatus.Text = Lang.S("Str_Saved") + (unlocked ? Lang.S("Str_AssistantOnAdded") : "");
         }
 
         /// <summary>The saved variant as a green "✓ Подключено: …" box (grey for "Без модели"), so the tab shows what
         /// works now, not only the draft choice of the segment.</summary>
         /// <summary>"Отвечать голосом" (speak_answers): the voice controls are greyed while it is off. In the
-        /// commands-only setup (offline and no model in use: gemma_agent.bare) there is never a voice, the switch says so.</summary>
+        /// commands-only setup (offline: gemma_agent.bare) there is never a voice, the switch says so.</summary>
         void SpeakGate()
         {
             var s = Read();
-            string prov = (string?)(s["llm"] as JsonObject)?["provider"] ?? "none";
-            bool commandsOnly = (bool?)s["offline"] == true && !(prov == "npu" && _gemmaHere && Stack.GemmaWanted);
+            bool commandsOnly = (bool?)s["offline"] == true;
             bool on = !commandsOnly && (bool?)s["speak_answers"] != false;
             SpeakSwitch.IsEnabled = !commandsOnly;
             SpeakSwitch.IsChecked = on;
@@ -731,14 +727,13 @@ namespace ClawVoice
             var s = Read();
             var llm = s["llm"] as JsonObject ?? new JsonObject();
             string prov = (string?)llm["provider"] ?? "none", model = (string?)llm["model"] ?? "";
+            if (prov == "npu") prov = "none";
             bool blocked = (bool?)s["offline"] == true && prov is "cloud" or "server";  // offline mode turns them off
             bool on = prov != "none" && AssistantOn && !blocked;
-            string dev = ((string?)s["llm_device"] ?? "auto") switch { "NPU" => "NPU", "GPU" => Lang.T("видеокарта", "GPU"), "CPU" => Lang.T("процессор", "CPU"), _ => Lang.T("авто", "auto") };
             ModelNow.Text = !AssistantOn ? Lang.S("Str_ModelAssistantOff")
                 : blocked ? (prov == "cloud" ? Lang.S("Str_ModelCloudBlocked") : Lang.S("Str_ModelServerBlocked")) + Lang.S("Str_ModelOfflineSuffix")
                 : prov == "cloud" ? Lang.F("Str_ModelCloudOn", model.Length > 0 ? model : Lang.S("Str_ModelUnnamed"))
                 : prov == "server" ? Lang.F("Str_ModelServerOn", model.Length > 0 ? model : (string?)llm["url"] ?? "")
-                : prov == "npu" ? Lang.F("Str_ModelNpuOn", dev, App.GemmaLoaded ? Lang.S("Str_GemmaLoaded") : Stack.GemmaWanted ? Lang.S("Str_GemmaLoading") : Lang.S("Str_GemmaUnloaded"))
                 : Lang.S("Str_ModelNone");
             var green = System.Windows.Media.Color.FromRgb(0x3F, 0xB9, 0x6E);
             ModelNow.Foreground = on ? new System.Windows.Media.SolidColorBrush(green) : (System.Windows.Media.Brush)FindResource("Sub");
@@ -979,24 +974,10 @@ namespace ClawVoice
 
         bool _sysLoaded;
 
-        async void LoadSysPage()
+        void LoadSysPage()
         {
             if (_sysLoaded) return;
             _sysLoaded = true;
-            var r = await Task.Run(() => Stack.Cli("hw"));
-            _hasNpu = (bool?)r["npu"] == true;
-            _autoDevice = (string?)r["recommend"] ?? (_hasNpu ? "NPU" : "CPU");
-            // "NPU, видеокарта Arc 140V, процессор": the GPU's own name goes next to it, without the (R)(TM)(16GB) noise
-            var found = (r["openvino"] as JsonArray)?.Select(x => (string)x!).ToList() ?? new List<string>();
-            string gpu = System.Text.RegularExpressions.Regex.Replace((string?)r["gpu"] ?? "", @"\((R|TM|\d+GB|iGPU|dGPU)\)|Intel|GPU", "").Trim();
-            gpu = System.Text.RegularExpressions.Regex.Replace(gpu, @"\s+", " ");
-            var names = new List<string>();
-            if (found.Contains("NPU")) names.Add("NPU");
-            if (found.Any(d => d.StartsWith("GPU"))) names.Add(gpu.Length > 0 ? Lang.T($"видеокарта {gpu}", $"GPU {gpu}") : Lang.T("видеокарта", "GPU"));
-            names.Add(Lang.T("процессор", "CPU"));
-            string rec = (string?)r["recommend"] switch { "NPU" => "NPU", "GPU" => Lang.T("видеокарта", "GPU"), _ => Lang.T("процессор", "CPU") };
-            HwText.Text = r["error"] is { } err ? Lang.F("Str_HwFailed", err)
-                : Lang.F("Str_HwFound", string.Join(", ", names), rec);
             _ = FillModels();
         }
 
@@ -1013,7 +994,7 @@ namespace ClawVoice
         {
             bool on = AssistantOn;
             MinimalBanner.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
-            foreach (UIElement e in new UIElement[] { ListenRow, GemmaRow, HotkeyGemma, NameSection, FollowLabel, FollowRow, VoiceSection, TabTg, TabCmd, TabPlug })
+            foreach (UIElement e in new UIElement[] { ListenRow, HotkeyGemma, NameSection, FollowLabel, FollowRow, VoiceSection, TabTg, TabCmd, TabPlug })
             {
                 e.IsEnabled = on;
                 e.Opacity = on ? 1 : 0.45;
@@ -1023,26 +1004,17 @@ namespace ClawVoice
 
         // ---------------- speech models (system page)
 
-        bool _hasNpu, _modelBusy;
-        string _autoDevice = "CPU";  // "Авто" by hardware only (NPU, then an Intel GPU, then the CPU), never by models
+        const string DefaultSttContext =
+            "SaySo, TinyASR, GigaAM, Whisper, OpenVINO, Silero, Gemma, ClawTweaks, ClawAmbilight, " +
+            "ClawHub, MSI Claw, Lunar Lake, Carbon Lake, OptiScaler, GameBar, AntiGravity, " +
+            "Telegram, GitHub, PowerShell, Rust, WebView2, WebView, NPU, TDP, FPS";
+
+        bool _modelBusy;
         JsonObject _models = new();
-
-        /// <summary>The device dictation runs on now (stt_state.json), else what the hardware check recommends.</summary>
-        string RunningDevice() => (string?)(_models["state"] as JsonObject)?["device"] ?? (_hasNpu ? "NPU" : "CPU");
-
-        /// <summary>The catalog key a model needs on a device: the same rule as voice_settings.whisper_key.</summary>
-        static string SttKey(string size, string device)
-        {
-            if (size == "turbo") return device == "NPU" ? "turbo-npu" : "turbo";
-            return "gigaam-v4";
-        }
 
         static (string Key, string Title, string ShortTitle, string Note)[] GetModelCatalog() => new[]
         {
-            ("gigaam-v4", Lang.S("Str_ModGigaamTitle"), Lang.S("Str_ModGigaamShort"), Lang.S("Str_ModGigaamNote")),
-            ("turbo", Lang.S("Str_ModTurboTitle"), Lang.S("Str_ModTurboShort"), Lang.S("Str_ModTurboNote")),
-            ("turbo-npu", Lang.S("Str_ModTurboNpuTitle"), Lang.S("Str_ModTurboShort"), Lang.S("Str_ModTurboNpuNote")),
-            ("gemma", Lang.S("Str_ModGemmaTitle"), "Gemma 3 4B", Lang.S("Str_ModGemmaNote")),
+            ("tinyasr", Lang.S("Str_ModTinyAsrTitle"), Lang.S("Str_ModTinyAsrShort"), Lang.S("Str_ModTinyAsrNote")),
         };
 
         async Task FillModels()
@@ -1050,21 +1022,19 @@ namespace ClawVoice
             var m = await Task.Run(() => Stack.Cli("models"));
             if (m["error"] is { } err) { ModelsStatus.Text = Lang.F("Str_ModelsReadErr", err); return; }
             _models = m;
+            if (m["state"] is JsonNode st) SysStatus.Text = SttStateText(st);
             var info = m["info"] as JsonObject ?? new JsonObject();
-            string preparing = (string?)(m["state"] as JsonObject)?["preparing"] ?? "";
             ModelRows.Children.Clear();
             foreach (var (key, title, _, note) in GetModelCatalog())
             {
                 if (info[key] is not JsonObject mi) continue;
-                if (key == "turbo-npu" && !_hasNpu && (bool?)mi["installed"] != true) continue;
                 bool installed = (bool?)mi["installed"] == true, active = (bool?)mi["active"] == true;
-                if (ModelRows.Children.Count > 0) ModelRows.Children.Add(new Border { Height = 1, Background = (System.Windows.Media.Brush)FindResource("Border") });
                 var row = new Grid { Margin = new Thickness(0, 8, 0, 8) };
                 row.ColumnDefinitions.Add(new ColumnDefinition());
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 var texts = new StackPanel { Margin = new Thickness(0, 0, 10, 0) };
                 texts.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
-                string state = !installed ? Lang.S("Str_ModNotDl") : preparing == key ? Lang.S("Str_ModPrepNpu") : active ? Lang.S("Str_ModActive") : Lang.S("Str_ModDl");
+                string state = !installed ? Lang.S("Str_ModNotDl") : active ? Lang.S("Str_ModActive") : Lang.S("Str_ModDl");
                 var sub = new TextBlock { Text = $"{FormatMb((int?)mi["mb"] ?? 0)}, {state}. {char.ToUpper(note[0]) + note[1..]}", FontSize = 12, TextWrapping = TextWrapping.Wrap };
                 sub.SetResourceReference(TextBlock.ForegroundProperty, "Sub");
                 texts.Children.Add(sub);
@@ -1072,24 +1042,13 @@ namespace ClawVoice
                 var btns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                 string k = key, dir = (string?)mi["dir"] ?? "";
                 int mb = (int?)mi["mb"] ?? 0;
-                if (installed && k != "gemma" && preparing != k)
-                {
-                    var useBtn = new Button { Style = (Style)FindResource("Flat"), Height = 30, FontSize = 12,
-                                              Content = active ? Lang.S("Str_Selected") : Lang.S("Str_Select"),
-                                              Margin = new Thickness(0, 0, 6, 0),
-                                              IsEnabled = !active && !_modelBusy && !_restarting };
-                    string size = k == "turbo-npu" ? "turbo" : k;
-                    useBtn.Click += async (_, _) => await SwitchStt(size, null);
-                    btns.Children.Add(useBtn);
-                }
                 var btn = new Button { Style = (Style)FindResource("Flat"), Height = 30, FontSize = 12, VerticalAlignment = VerticalAlignment.Center,
-                                       Content = installed ? Lang.S("Str_Delete") : Lang.S("Str_Download"), IsEnabled = !_modelBusy && !active && preparing != key };
+                                       Content = installed ? Lang.S("Str_Delete") : Lang.S("Str_Download"), IsEnabled = !_modelBusy && !active };
                 if (active) btn.ToolTip = Lang.S("Str_ModActiveTip");
                 _modelBtn[key] = btn;
                 btn.Click += async (_, _) =>
                 {
                     if (installed) await RemoveModel(k, title);
-                    else if (k == "gemma") { TabModel.IsChecked = true; ProvNpu.IsChecked = true; ModelFields(); }
                     else await DownloadModel(k, dir, mb);
                 };
                 btns.Children.Add(btn);
@@ -1137,102 +1096,31 @@ namespace ClawVoice
             var r = await Task.Run(() => Stack.Cli("remove " + key));
             _modelBusy = false;
             ModelsStatus.Text = r["error"] is { } err ? Lang.F("Str_NotDeleted", err) : Lang.F("Str_Deleted", title);
-            if (key == "gemma") _gemmaHere = r["error"] is not null;
             await FillModels();
         }
 
-        (string Size, string Device, string Key)? _sttAsk;  // the switch waiting for its model
-
-        /// <summary>A new speech model size or device. Only when the model for that pair is downloaded does it switch;
-        /// otherwise the choice goes back and a question offers the download (dictation would silently fall back to
-        /// another model). "Авто" resolves the device by hardware only (_autoDevice), so a downloaded GPU model never
-        /// moves it off the NPU.</summary>
-        async Task SwitchStt(string? size, string? device)
-        {
-            var s = Read();
-            size ??= (string?)s["stt_model"] ?? "auto";
-            device ??= (string?)s["stt_device"] ?? "auto";
-            if (_models["info"] is null) await FillModels();
-            string key = SttKey(size, device == "auto" ? _autoDevice : device);
-            if (_models["info"]?[key] is JsonObject mi && (bool?)mi["installed"] != true)
-            {
-                ShowSttChoice();  // the radio buttons back to what runs now
-                string where = (device == "auto" ? _autoDevice : device) switch { "GPU" => Lang.T("видеокарты", "GPU"), "CPU" => Lang.T("процессора", "CPU"), _ => "NPU" };
-                var cat = GetModelCatalog().FirstOrDefault(m => m.Key == key);
-                string title = cat.ShortTitle ?? key;
-                SttAskText.Text = Lang.F("Str_SttNeedModel", where, title, (int?)mi["mb"] ?? 0);
-                _sttAsk = (size, device, key);
-                SttAsk.Visibility = Visibility.Visible;
-                return;
-            }
-            SttAskClose();
-            await ApplyStt(size, device, key);
-        }
-
-        async Task ApplyStt(string size, string device, string key)
-        {
-            Set("stt_model", size);
-            Set("stt_device", device);
-            ShowSttChoice();
-            await RestartAndWait(SysStatus);
-            await FillModels();
-        }
-
-        async Task SttAskDownload()
-        {
-            if (_sttAsk is not { } a || _models["info"]?[a.Key] is not JsonObject mi) return;
-            SttAsk.Visibility = Visibility.Collapsed;
-            if (await DownloadModel(a.Key, (string?)mi["dir"] ?? "", (int?)mi["mb"] ?? 0)) await ApplyStt(a.Size, a.Device, a.Key);
-            _sttAsk = null;
-        }
-
-        void SttAskClose()
-        {
-            _sttAsk = null;
-            SttAsk.Visibility = Visibility.Collapsed;
-        }
-
-        /// <summary>What dictation really runs, from stt_state.json (dictate.py), in words: no folder names, and the
-        /// "готовится" note only while the NPU build of the accurate model is being compiled.</summary>
+        /// <summary>What dictation really runs, from stt_state.json (dictate.py).</summary>
         string SttStateText(JsonNode state)
         {
-            static string Where(string? d) => d switch { "GPU" => Lang.T("видеокарте", "GPU"), "CPU" => Lang.T("процессоре", "CPU"), _ => "NPU" };
-            static string Model(string? dir) => (dir ?? "").Contains("gigaam") ? "GigaAM v4" : "Whisper turbo";
-            string dev = (string?)state["device"] ?? "", model = (string?)state["model"] ?? "";
             if ((string?)state["error"] == "no_model")
-                return Lang.F("Str_SttNoModel", dev == "GPU" ? Lang.T("видеокарты", "GPU") : dev == "CPU" ? Lang.T("процессора", "CPU") : "NPU");
-            if ((string?)state["preparing"] == "turbo-npu")
-                return Lang.S("Str_SttPrepWait");
-            string chosen = (string?)Read()["stt_device"] ?? "auto";
-            string moved = chosen != "auto" && chosen != dev ? Lang.F("Str_SttMoved", Where(chosen)) : "";
-            return Lang.F("Str_SttReady", Model(model), Where(dev), moved);
-        }
-
-        /// <summary>The device radio button from the saved settings.</summary>
-        void ShowSttChoice()
-        {
-            var s = Read();
-            string dev = (string?)s["stt_device"] ?? "auto";
-            (dev == "NPU" ? DevNpu : dev == "GPU" ? DevGpu : dev == "CPU" ? DevCpu : DevAuto).IsChecked = true;
+                return Lang.F("Str_SttNoModel", Lang.T("процессора", "CPU"));
+            return Lang.F("Str_SttReady", "TinyASR", Lang.T("процессоре", "CPU"), "");
         }
 
         bool _restarting;
 
-        /// <summary>Restart dictation and show that it is not working meanwhile: a ticking "Перезапускаю…" until dictate.py
-        /// writes stt_state.json with the model it loaded (up to 2 min), the device choices locked.</summary>
+        /// <summary>Restart dictation and show status until dictate.py writes stt_state.json.</summary>
         async Task RestartAndWait(TextBlock status)
         {
             if (_restarting) return;
             _restarting = true;
-            var locked = new UIElement[] { DevAuto, DevNpu, DevGpu, DevCpu };
-            foreach (var e in locked) e.IsEnabled = false;
             string file = Path.Combine(Stack.Dir, "stt_state.json");
             DateTime since = DateTime.Now;
             AppRef.RestartDictationSoon();
             string[] spin = { "◐", "◓", "◑", "◒" };
             int i = 0;
             JsonNode? state = null;
-            while ((DateTime.Now - since).TotalSeconds < 120)
+            while ((DateTime.Now - since).TotalSeconds < 60)
             {
                 status.Text = Lang.F("Str_SttRestarting", spin[i++ % 4], (int)(DateTime.Now - since).TotalSeconds);
                 await Task.Delay(500);
@@ -1242,7 +1130,6 @@ namespace ClawVoice
                 }
                 catch { }
             }
-            foreach (var e in locked) e.IsEnabled = true;
             _restarting = false;
             status.Text = state is null ? Lang.S("Str_SttTimeout") : SttStateText(state);
         }

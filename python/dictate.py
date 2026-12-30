@@ -15,12 +15,11 @@
 # Wake phrase "<name>, ..." (wake.py: Silero VAD + this Whisper) works on AC power while
 # listening is on; "выключи/включи слушание" toggles it (by voice or via the Gemma button), the
 # state survives restarts in listen_state.txt.
-import os, re, sys, json, time, queue, socket, subprocess, threading, winsound, ctypes, collections, wave
+import io, os, re, sys, json, time, queue, socket, subprocess, threading, winsound, ctypes, collections, wave
 import ctypes.wintypes as wt
 import numpy as np
 import sounddevice as sd
 import pyperclip
-import openvino_genai as ov_genai
 import voice_settings  # follow_sec, warm_mic (written by the ClawVoice tray Settings window)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -39,93 +38,25 @@ if sys.stdout is None:  # pythonw (autostart): no console, log to a file instead
         sys.stdout = open(os.devnull, "w", encoding="utf-8")
 
 
-def _pick_device():
-    """Settings "stt_device": auto = NPU, else GPU, else CPU (whatever OpenVINO sees on this PC)."""
-    want = (os.environ.get("DICTATE_DEVICE") or _vs.get("stt_device") or "auto").upper()
-    try:
-        import openvino as _ov
-        core = _ov.Core()
-        # Intel only: OpenVINO also lists an AMD Radeon iGPU as "GPU" (MSI Claw A8), and loading Whisper on it
-        # killed the process with no Python error at all, so it restarted in a loop
-        have = [d for d in core.available_devices
-                if d.startswith("CPU") or "intel" in str(core.get_property(d, "FULL_DEVICE_NAME")).lower()]
-    except Exception:
-        have = ["CPU"]
-    crashed = _crashed_on()
-    if crashed and want == "AUTO":  # (a device chosen in Settings is tried again)
-        print(f"the last start died while loading Whisper on {crashed}: skipping it", flush=True)
-        have = [d for d in have if not d.startswith(crashed)] or ["CPU"]
-    if want != "AUTO" and any(d.startswith(want) for d in have):
-        return want
-    return next((d for d in ("NPU", "GPU", "CPU") if any(h.startswith(d) for h in have)), "CPU")
-
-
-# A native crash inside WhisperPipeline() cannot be caught: the device is noted before loading and cleared
-# after it, so a note left behind means the previous start died there and that device is skipped.
-LOADING_FILE = os.path.join(HERE, "stt_loading.txt")
-
-
-def _crashed_on():
-    try:
-        return open(LOADING_FILE).read().strip() or None
-    except OSError:
-        return None
-
-
-def _is_gigaam(model_dir):
-    return os.path.isfile(os.path.join(model_dir, "encoder_static.xml"))
-
-
-def _load_stt(model_dir, device):
-    cache = _cache_dir(model_dir)
-    if _is_gigaam(model_dir):
-        import gigaam_stt
-        return gigaam_stt.GigaAMPipeline(model_dir, device, cache_dir=cache)
-    return ov_genai.WhisperPipeline(model_dir, device, CACHE_DIR=cache)
-
-
-def _model_for(device):
-    """Setting stt_model (voice_settings.WHISPER): the chosen model when it is downloaded, else another one that is,
-    gigaam-v4 first. The NPU build of turbo is used only once compiled (NPU_READY): until then gigaam-v4 runs and
-    _prepare_npu() compiles it in the background (~6 min the first time)."""
-    if os.environ.get("DICTATE_MODEL"):
-        return os.path.join(HERE, os.environ["DICTATE_MODEL"])
-    want = _vs.whisper_key(_vs.get("stt_model"), device)
-    order = [want] + [k for k in ("gigaam-v4", "turbo") if k != want and device in _vs.WHISPER[k]["devices"]]
-    for key in order:
-        if _vs.whisper_complete(key) and (key != "turbo-npu" or os.path.exists(_npu_ready(key))):
-            return _vs.whisper_dir(key)
-    if _vs.whisper_complete("turbo-npu") and device == "NPU":  # no gigaam-v4 to dictate meanwhile: compile while loading
-        return _vs.whisper_dir("turbo-npu")
-    return None  # nothing downloaded for this device
-
-
-def _cache_dir(model):
-    return os.path.join(HERE, "npu_cache", os.path.basename(model))
-
-
-def _npu_ready(key):
-    return os.path.join(_cache_dir(_vs.whisper_dir(key)), "ready")
-
-
-DEVICE = _pick_device()
-MODEL = _model_for(DEVICE)
-if MODEL is None:  # Settings shows "no model for this device" from this state instead of "долго не запускается"
+DEVICE = "CPU"
+MODEL = _vs.whisper_dir("tinyasr")
+if not _vs.whisper_complete("tinyasr"):  # Settings shows "no model" from this state instead of "долго не запускается"
     with open(os.path.join(HERE, "stt_state.json"), "w", encoding="utf-8") as _f:
         json.dump({"model": "", "device": DEVICE, "preparing": "", "error": "no_model"}, _f)
-    print(f"no downloaded speech model for {DEVICE}: download one in Settings, Распознавание", flush=True)
+    print("no downloaded TinyASR model: download it in Settings, Распознавание", flush=True)
     sys.exit(3)
 _lang = os.environ.get("DICTATE_LANG")
 if _lang is None:
     _l = _vs.get("language") or "ru"
     _lang = "" if _l == "auto" else f"<|{_l}|>"
-LANG = _lang  # empty = Whisper detects the language
+LANG = _lang  # empty = tinylid detects the language
 RATE = 16000
 MAX_SEC = 120
 POLL = 0.02
 RELEASE_POLLS = 3  # trigger must be gone this many polls in a row (macro jitter)
 WARM_MIC = os.environ.get("DICTATE_WARM_MIC", "1") != "0"
 PREROLL_SEC = 0.4
+POSTROLL_SEC = 0.25
 EVENTS, PING = ("127.0.0.1", 47321), ("127.0.0.1", 47320)
 MOD_ALT, MOD_CONTROL, MOD_WIN, MOD_NOREPEAT = 0x1, 0x2, 0x8, 0x4000
 MOD_SHIFT = 0x4
@@ -136,92 +67,13 @@ HOTKEYS = voice_settings.hotkeys()
 
 user32 = ctypes.windll.user32
 
-_engine_name = "GigaAM-v4" if _is_gigaam(MODEL) else "Whisper"
-print(f"loading {_engine_name} on {DEVICE} ...", flush=True)
-_compiling = os.path.basename(MODEL) == os.path.basename(_vs.whisper_dir("turbo-npu")) and \
-    not os.path.exists(_npu_ready("turbo-npu"))
-if _compiling:  # the first load compiles it (~6 min): Settings says so meanwhile
-    with open(os.path.join(HERE, "stt_state.json"), "w", encoding="utf-8") as _f:
-        json.dump({"model": os.path.basename(MODEL), "device": DEVICE, "preparing": "turbo-npu"}, _f)
-_noted = DEVICE != "CPU" and not _crashed_on()
-if _noted:
-    with open(LOADING_FILE, "w") as _f:
-        _f.write(DEVICE)
-try:
-    pipe = _load_stt(MODEL, DEVICE)
-except Exception as e:  # an old NPU/GPU driver: fall back instead of leaving the user without dictation
-    print(f"{_engine_name} on {DEVICE} failed ({e!r}), falling back", flush=True)
-    for DEVICE in [d for d in ("GPU", "CPU") if d != DEVICE]:
-        try:
-            MODEL = _model_for(DEVICE)
-            if MODEL is None:
-                raise RuntimeError(f"no downloaded model for {DEVICE}")
-            pipe = _load_stt(MODEL, DEVICE)
-            break
-        except Exception as e2:
-            print(f"{_engine_name} on {DEVICE} failed too ({e2!r})", flush=True)
-    else:
-        raise
-if _noted:  # loaded: not a crash. A note we skipped (previous crash) stays, the uninstaller removes it
-    os.remove(LOADING_FILE)
-if _compiling and DEVICE == "NPU":  # compiled at this load: _prepare_npu must not do it again
-    open(_npu_ready("turbo-npu"), "w").write("ok")
-print(f"{_engine_name} {os.path.basename(MODEL)} on {DEVICE}, language {LANG or 'auto'}", flush=True)
+print("loading TinyASR on CPU ...", flush=True)
+import tinyasr_stt
+pipe = tinyasr_stt.TinyASRPipeline(MODEL, device="CPU")
+print(f"TinyASR {os.path.basename(MODEL)} on {DEVICE}, language {LANG or 'auto'}", flush=True)
 whisper_lock = threading.Lock()  # hotkey recordings and the wake listener share one pipeline
 
-
-class _PMC(ctypes.Structure):
-    _fields_ = [("cb", ctypes.c_ulong), ("PageFaultCount", ctypes.c_ulong)] + [(n, ctypes.c_size_t) for n in (
-        "PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage", "QuotaPagedPoolUsage",
-        "QuotaPeakNonPagedPoolUsage", "QuotaNonPagedPoolUsage", "PagefileUsage", "PeakPagefileUsage")]
-
-
-_k32, _psapi = ctypes.WinDLL("kernel32"), ctypes.WinDLL("psapi")
-_k32.GetCurrentProcess.restype = ctypes.c_void_p
-_psapi.EmptyWorkingSet.argtypes = [ctypes.c_void_p]
-_psapi.GetProcessMemoryInfo.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong]
-_trim_timer = None
-
-
-def _working_set_mb():
-    c = _PMC(cb=ctypes.sizeof(_PMC))
-    _psapi.GetProcessMemoryInfo(_k32.GetCurrentProcess(), ctypes.byref(c), c.cb)
-    return c.WorkingSetSize >> 20
-
-
-def _trim():
-    if _working_set_mb() > 400:
-        _psapi.EmptyWorkingSet(_k32.GetCurrentProcess())
-
-
-def trim_memory(delay=3.0):
-    """NPU only. After its first inference this process holds ~2.5 GB of working set (the cache blobs mapped in and
-    a host copy), but later inferences touch ~50 MB of it: the model runs from the NPU driver's own memory (~2.2 GB
-    for turbo fp16, the size of its blobs, not counted here). Handing the set back frees ~0.3 GB of RAM in practice
-    (the rest is compressed by Windows) at no measurable cost per phrase (0.46 s either way, Claw 8 AI+); it runs
-    only while the set is big again: after the load and the rare phrase that grows it."""
-    global _trim_timer
-    if DEVICE != "NPU":
-        return
-    if _trim_timer is not None:
-        _trim_timer.cancel()
-    _trim_timer = threading.Timer(delay, _trim)
-    _trim_timer.daemon = True
-    _trim_timer.start()
-
-
-def warm_up(p):
-    """One inference on silence: the first one maps the model in (0.9 s instead of 0.45 s), better now than on the
-    user's first phrase, and the working set it leaves behind is trimmed right after."""
-    try:
-        p.generate([0.0] * RATE, task="transcribe")
-    except Exception as e:
-        print(f"warm-up failed: {e!r}", flush=True)
-    trim_memory(0.5)
-
-
-warm_up(pipe)
-STATE_FILE = os.path.join(HERE, "stt_state.json")  # what is loaded, for the settings (model in use, one being prepared)
+STATE_FILE = os.path.join(HERE, "stt_state.json")  # what is loaded, for the settings
 
 
 def write_state(preparing=""):
@@ -232,46 +84,14 @@ def write_state(preparing=""):
         pass
 
 
-def _prepare_npu():
-    """turbo chosen on the NPU but not compiled yet: compile it in a separate low-priority process while small
-    dictates, then switch to it here without a restart."""
-    global pipe, MODEL
-    key = _vs.whisper_key(_vs.get("stt_model"), DEVICE)
-    if DEVICE != "NPU" or key != "turbo-npu" or not _vs.whisper_complete(key) or os.path.exists(_npu_ready(key)):
-        return
-    model = _vs.whisper_dir(key)
-    print(f"compiling {os.path.basename(model)} for the NPU in the background (~6 min)", flush=True)
-    write_state(key)
-    code = ("import sys, openvino_genai as g; g.WhisperPipeline(sys.argv[1], 'NPU', CACHE_DIR=sys.argv[2]); "
-            "open(sys.argv[3], 'w').write('ok')")
-    r = subprocess.run([sys.executable, "-c", code, model, _cache_dir(model), _npu_ready(key)],
-                       creationflags=0x08000000 | 0x00004000, capture_output=True, text=True)  # no window, below normal
-    if r.returncode or not os.path.exists(_npu_ready(key)):
-        # (an update kills it midway too: every process of the app folder is ended; the next start tries again)
-        print(f"NPU compile failed (exit {r.returncode}): {(r.stderr or r.stdout).strip()[-300:] or 'no output'}", flush=True)
-        write_state()
-        return
-    try:
-        new = ov_genai.WhisperPipeline(model, "NPU", CACHE_DIR=_cache_dir(model))  # from the cache: seconds
-    except Exception as e:
-        print(f"switching to {os.path.basename(model)} failed: {e!r}", flush=True)
-        write_state()
-        return
-    warm_up(new)
-    with whisper_lock:
-        pipe, MODEL = new, model
-    write_state()
-    print(f"Whisper {os.path.basename(MODEL)} on {DEVICE} (compiled in the background)", flush=True)
-
-
 write_state()
-threading.Thread(target=_prepare_npu, daemon=True).start()
 LISTEN_FILE = os.path.join(HERE, "listen_state.txt")
 listening = not os.path.exists(LISTEN_FILE) or open(LISTEN_FILE).read().strip() != "0"
 wake_listener = None
 
 lock = threading.Lock()
 recording = False
+stopping = False
 session = 0
 chunks = []
 stream = None
@@ -513,25 +333,71 @@ def open_mic():
     stream.start()
 
 
-def make_beep(name, freq, ms=70, volume=0.35):
-    path = os.path.join(HERE, name)
-    if not os.path.exists(path):
-        t = np.arange(int(44100 * ms / 1000)) / 44100
-        env = np.minimum(1, np.minimum(t, t[-1] - t) / 0.008)  # 8 ms fade in/out, no clicks
-        pcm = (np.sin(2 * np.pi * freq * t) * env * volume * 32767).astype(np.int16)
-        with wave.open(path, "wb") as w:
-            w.setnchannels(1); w.setsampwidth(2); w.setframerate(44100); w.writeframes(pcm.tobytes())
-    return path
+BEEP_START, BEEP_STOP, BEEP_FOLLOW = "beep_start.wav", "beep_stop.wav", "beep_follow.wav"
+_BEEP_SPECS = {
+    BEEP_START: (1200, 70, 0.35),
+    BEEP_STOP: (700, 70, 0.35),
+    BEEP_FOLLOW: (990, 55, 0.18),  # soft "still listening" after an answer
+}
+_beep_vol_built = None
+_beep_wavs = {}
 
 
-BEEP_START, BEEP_STOP = make_beep("beep_start.wav", 1200), make_beep("beep_stop.wav", 700)
-BEEP_FOLLOW = make_beep("beep_follow.wav", 990, 55, 0.18)  # soft "still listening" after an answer
+def beep_volume():
+    """Settings -> "Громкость сигнала" (0..100, default 100 = legacy 0.35 / 0.18 loudness)."""
+    v = voice_settings.get("beep_volume")
+    try:
+        return max(0, min(100, int(100 if v is None else v)))
+    except (TypeError, ValueError):
+        return 100
 
 
-def beep(path):
-    if voice_settings.get("beeps") is False:  # Settings -> Голос -> "Звуковой сигнал": the tones can be turned off
+def _beep_wav_bytes(freq, ms, volume):
+    t = np.arange(int(44100 * ms / 1000)) / 44100
+    env = np.minimum(1, np.minimum(t, t[-1] - t) / 0.008)  # 8 ms fade in/out, no clicks
+    pcm = (np.sin(2 * np.pi * freq * t) * env * volume * 32767).astype(np.int16)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(44100); w.writeframes(pcm.tobytes())
+    return buf.getvalue()
+
+
+def _ensure_beeps(vol):
+    global _beep_vol_built
+    if vol != _beep_vol_built:
+        scale = (vol / 100.0) ** 1.6
+        for name, (freq, ms, base_vol) in _BEEP_SPECS.items():
+            data = _beep_wav_bytes(freq, ms, base_vol * scale)
+            _beep_wavs[name] = data
+            try:
+                with open(os.path.join(HERE, name), "wb") as f:
+                    f.write(data)
+            except OSError:
+                pass
+        _beep_vol_built = vol
+    return _beep_wavs
+
+
+_ensure_beeps(beep_volume())
+
+
+def _play_wav_mem(data):
+    try:
+        winsound.PlaySound(data, winsound.SND_MEMORY | winsound.SND_NODEFAULT)
+    except Exception:
+        pass
+
+
+def beep(name):
+    if voice_settings.get("beeps") is False:  # Settings -> "Звуковой сигнал": the tones can be turned off
         return
-    winsound.PlaySound(path, winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+    vol = beep_volume()
+    if vol <= 0:
+        return
+    data = _ensure_beeps(vol).get(name)
+    if data:
+        # Python's winsound forbids SND_MEMORY | SND_ASYNC: play synchronously on a daemon thread instead
+        threading.Thread(target=_play_wav_mem, args=(data,), daemon=True).start()
 
 
 def ctrl_v():
@@ -572,9 +438,15 @@ TAIL_JUNK = re.compile(r"\s*(?:(?:Редактор|Корректор|Автор
 def is_silence_or_noise(text, audio=None, wake_gate=False):
     if audio is not None and len(audio) > 0:
         rms = float(np.sqrt(np.mean(audio**2)))
+        if not wake_gate and len(audio) >= RATE // 4:
+            step = RATE // 4
+            w = audio[:len(audio) // step * step].reshape(-1, step)
+            active_rms = float(np.sqrt(np.mean(w**2, axis=1)).max())
+        else:
+            active_rms = rms
         # speech mode leaves a faint hiss around -46 dBFS on which Whisper invents words ("Смешно", "Счастье");
         # the user's speech there is about -27 dBFS
-        if rms < (0.008 if MIC_MODE == "speech" else 0.003):
+        if active_rms < (0.008 if MIC_MODE == "speech" else 0.003):
             return True
         # what is left of the assistant's own answer in speech mode is about 0.011 rms, the user ~0.04-0.1:
         # a stricter gate for the wake listener only (dictation clips carry silence and average lower)
@@ -627,7 +499,6 @@ def speech_to_text(audio, quiet=False, wake_gate=None):
     t = time.time()
     with whisper_lock:
         text = pipe.generate(audio.tolist(), **kw).texts[0].strip()
-    trim_memory()
     # Whisper loops on a short repeated sound: a lone "Мурмур" came back as "Мурмурмурмур…" (hundreds of
     # times). Three or more repeats of one 2-5 letter unit collapse to two ("мурмур").
     text = re.sub(r"(?i)(\w{2,5}?)\1{2,}", r"\1\1", text)
@@ -1051,27 +922,47 @@ def carry_press_audio(audio):
         wake_listener.prefix = (np.asarray(audio, np.float32), time.time())
 
 
-def stop():
-    global recording, last_stop_time, tap_pending
+def _finish_stop(sid, m, held):
+    global recording, stopping
+    time.sleep(POSTROLL_SEC)  # drain Intel SST APO DSP + WASAPI + HelperMic 50 ms blocks
     with lock:
-        if not recording:
+        if session != sid or not recording:
+            stopping = False
             return
-        last_stop_time = time.time()
         recording = False
-        tap = tap_pending  # released before ONE_TAP_SEC: the command, the bit of audio is dropped
-        tap_pending = False
-        if not want_warm() and not tap and not recently_used():  # (open for MIC_LINGER_SEC: manage_mic closes it)
+        stopping = False
+        if not want_warm() and not recently_used():  # (open for MIC_LINGER_SEC: manage_mic closes it)
             close_mic()
         audio = np.concatenate(chunks) if chunks else np.zeros(0, np.float32)
+    unduck()
+    beep(BEEP_STOP)
+    transcribe(audio, m, held)
+
+
+def stop():
+    global recording, last_stop_time, tap_pending, stopping
+    with lock:
+        if not recording or stopping:
+            return
+        last_stop_time = time.time()
+        if tap_pending:
+            recording = False
+            tap_pending = False
+            audio = np.concatenate(chunks) if chunks else np.zeros(0, np.float32)
+            tap = True
+        else:
+            stopping = True
+            sid = session
+            m = mode
+            held = time.time() - _down_at
+            tap = False
     if tap:
         carry_press_audio(audio)
         start("agent")
         return
-    unduck()
-    beep(BEEP_STOP)
     ov("think", _vs.T("Распознаю…", "Transcribing…"),
-       None if mode == "agent" else _vs.T("Диктовка", "Dictation"))
-    threading.Thread(target=transcribe, args=(audio, mode, time.time() - _down_at), daemon=True).start()
+       None if m == "agent" else _vs.T("Диктовка", "Dictation"))
+    threading.Thread(target=_finish_stop, args=(sid, m, held), daemon=True).start()
 
 
 def helper_alive(tries=6):

@@ -77,17 +77,6 @@
                   </StackPanel>
                   <CheckBox x:Name="ListenSwitch" Style="{StaticResource Switch}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                 </Grid>
-                <Border x:Name="GemmaLine" Height="1" Background="{DynamicResource Border}"/>
-                <Grid x:Name="GemmaRow" Margin="0,8">
-                  <StackPanel Margin="0,0,56,0">
-                    <StackPanel Orientation="Horizontal">
-                      <TextBlock x:Name="GemmaTitle" Text="{DynamicResource Str_GemmaTitle}" FontWeight="SemiBold"/>
-                      <local:HelpTip Text="{DynamicResource Str_GemmaTip}"/>
-                    </StackPanel>
-                    <TextBlock x:Name="GemmaSub" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap"/>
-                  </StackPanel>
-                  <CheckBox x:Name="GemmaSwitch" Style="{StaticResource Switch}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
-                </Grid>
               </StackPanel>
             </Border>
             <TextBlock Text="{DynamicResource Str_SecOther}" Style="{StaticResource Label}"/>
@@ -108,16 +97,24 @@
                   <TextBlock x:Name="MicReadyHint" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0"/>
                 </StackPanel>
                 <Border Height="1" Background="{DynamicResource Border}"/>
-                <Grid Margin="0,8">
-                  <StackPanel Margin="0,0,56,0">
-                    <StackPanel Orientation="Horizontal">
-                      <TextBlock Text="{DynamicResource Str_BeepTitle}" FontWeight="SemiBold"/>
-                      <local:HelpTip Text="{DynamicResource Str_BeepTip}"/>
+                <StackPanel Margin="0,8">
+                  <Grid>
+                    <StackPanel Margin="0,0,56,0">
+                      <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="{DynamicResource Str_BeepTitle}" FontWeight="SemiBold"/>
+                        <local:HelpTip Text="{DynamicResource Str_BeepTip}"/>
+                      </StackPanel>
+                      <TextBlock Text="{DynamicResource Str_BeepSub}" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap"/>
                     </StackPanel>
-                    <TextBlock Text="{DynamicResource Str_BeepSub}" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap"/>
-                  </StackPanel>
-                  <CheckBox x:Name="BeepSwitch" Style="{StaticResource Switch}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
-                </Grid>
+                    <CheckBox x:Name="BeepSwitch" Style="{StaticResource Switch}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                  </Grid>
+                  <Grid x:Name="BeepVolRow" Margin="0,8,0,0">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="44"/></Grid.ColumnDefinitions>
+                    <TextBlock x:Name="BeepVolLabel" Text="{DynamicResource Str_BeepVolLabel}" Foreground="{DynamicResource Sub}" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                    <Slider x:Name="BeepVolSlider" Grid.Column="1" Minimum="0" Maximum="100" TickFrequency="5" IsSnapToTickEnabled="True" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="BeepVolText" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="12" FontWeight="SemiBold"/>
+                  </Grid>
+                </StackPanel>
                 <Border Height="1" Background="{DynamicResource Border}"/>
                 <Grid Margin="0,8">
                   <StackPanel Margin="0,0,56,0">
@@ -331,13 +328,11 @@
               <TextBlock x:Name="ModelNow" TextWrapping="Wrap" FontWeight="SemiBold"/>
             </Border>
             <Border Style="{StaticResource SegBox}">
-              <Grid>
-                <Grid.ColumnDefinitions><ColumnDefinition Width="10*"/><ColumnDefinition Width="8*"/><ColumnDefinition Width="10*"/><ColumnDefinition Width="7*"/></Grid.ColumnDefinitions>
-                <RadioButton x:Name="ProvNone" Grid.Column="0" Content="{DynamicResource Str_ProvNone}" GroupName="prov" Style="{StaticResource Seg}"/>
-                <RadioButton x:Name="ProvNpu" Grid.Column="1" Content="{DynamicResource Str_ProvNpu}" GroupName="prov" Style="{StaticResource Seg}"/>
-                <RadioButton x:Name="ProvServer" Grid.Column="2" Content="{DynamicResource Str_ProvServer}" GroupName="prov" Style="{StaticResource Seg}"/>
-                <RadioButton x:Name="ProvCloud" Grid.Column="3" Content="{DynamicResource Str_ProvCloud}" GroupName="prov" Style="{StaticResource Seg}"/>
-              </Grid>
+              <UniformGrid Rows="1">
+                <RadioButton x:Name="ProvNone" Content="{DynamicResource Str_ProvNone}" GroupName="prov" Style="{StaticResource Seg}"/>
+                <RadioButton x:Name="ProvServer" Content="{DynamicResource Str_ProvServer}" GroupName="prov" Style="{StaticResource Seg}"/>
+                <RadioButton x:Name="ProvCloud" Content="{DynamicResource Str_ProvCloud}" GroupName="prov" Style="{StaticResource Seg}"/>
+              </UniformGrid>
             </Border>
             <TextBlock x:Name="ProvHint" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="4,8,0,0"/>
             <TextBlock Text="{DynamicResource Str_SecNet}" Style="{StaticResource Label}"/>
@@ -364,31 +359,6 @@
             </Grid>
           </StackPanel>
           <StackPanel Grid.Column="2">
-            <StackPanel x:Name="NpuFields" Visibility="Collapsed">
-              <StackPanel Orientation="Horizontal" Margin="4,14,0,6">
-                <TextBlock Text="{DynamicResource Str_SecLlmDev}" Style="{StaticResource Label}" Margin="0"/>
-                <local:HelpTip Text="{DynamicResource Str_LlmDevTip}"/>
-              </StackPanel>
-              <Border Style="{StaticResource SegBox}">
-                <Grid>
-                  <Grid.ColumnDefinitions><ColumnDefinition Width="6*"/><ColumnDefinition Width="5*"/><ColumnDefinition Width="10*"/><ColumnDefinition Width="9*"/></Grid.ColumnDefinitions>
-                  <RadioButton x:Name="LlmDevAuto" Grid.Column="0" Content="{DynamicResource Str_Auto}" GroupName="llmdev" Style="{StaticResource Seg}"/>
-                  <RadioButton x:Name="LlmDevNpu" Grid.Column="1" Content="NPU" GroupName="llmdev" Style="{StaticResource Seg}"/>
-                  <RadioButton x:Name="LlmDevGpu" Grid.Column="2" Content="{DynamicResource Str_Gpu}" GroupName="llmdev" Style="{StaticResource Seg}"/>
-                  <RadioButton x:Name="LlmDevCpu" Grid.Column="3" Content="{DynamicResource Str_Cpu}" GroupName="llmdev" Style="{StaticResource Seg}"/>
-                </Grid>
-              </Border>
-              <TextBlock x:Name="GemmaState" FontSize="12" TextWrapping="Wrap" Margin="4,10,0,0"/>
-              <StackPanel x:Name="GemmaGet">
-                <TextBlock Text="{DynamicResource Str_SecHf}" Style="{StaticResource Label}"/>
-                <PasswordBox x:Name="HfTokenBox" Style="{StaticResource Secret}"/>
-                <Grid Margin="0,8,0,0">
-                  <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
-                  <Button x:Name="GemmaHowBtn" Content="{DynamicResource Str_GemmaHow}" Style="{StaticResource Flat}"/>
-                  <Button x:Name="GemmaGetBtn" Grid.Column="2" Content="{DynamicResource Str_GemmaGet}" Style="{StaticResource Flat}"/>
-                </Grid>
-              </StackPanel>
-            </StackPanel>
             <StackPanel x:Name="ServerFields">
               <TextBlock Text="{DynamicResource Str_SecUrl}" Style="{StaticResource Label}"/>
               <TextBox x:Name="UrlBox" Style="{StaticResource Field}"/>
@@ -509,29 +479,7 @@
         <Grid x:Name="PageSys" Visibility="Collapsed">
           <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="24"/><ColumnDefinition/></Grid.ColumnDefinitions>
           <StackPanel>
-            <StackPanel Orientation="Horizontal" Margin="4,14,0,6">
-              <TextBlock Text="{DynamicResource Str_SecSttDev}" Style="{StaticResource Label}" Margin="0"/>
-              <local:HelpTip Text="{DynamicResource Str_SttDevTip}"/>
-            </StackPanel>
-            <Border Style="{StaticResource SegBox}">
-              <Grid>
-                <Grid.ColumnDefinitions><ColumnDefinition Width="6*"/><ColumnDefinition Width="5*"/><ColumnDefinition Width="10*"/><ColumnDefinition Width="9*"/></Grid.ColumnDefinitions>
-                <RadioButton x:Name="DevAuto" Grid.Column="0" Content="{DynamicResource Str_Auto}" GroupName="dev" Style="{StaticResource Seg}"/>
-                <RadioButton x:Name="DevNpu" Grid.Column="1" Content="NPU" GroupName="dev" Style="{StaticResource Seg}"/>
-                <RadioButton x:Name="DevGpu" Grid.Column="2" Content="{DynamicResource Str_Gpu}" GroupName="dev" Style="{StaticResource Seg}"/>
-                <RadioButton x:Name="DevCpu" Grid.Column="3" Content="{DynamicResource Str_Cpu}" GroupName="dev" Style="{StaticResource Seg}"/>
-              </Grid>
-            </Border>
-            <TextBlock x:Name="HwText" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="4,8,0,0" Text="{DynamicResource Str_HwInit}"/>
-            <TextBlock x:Name="SysStatus" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="4,8,0,0"/>
-            <!-- a size or device whose model is not downloaded: asked here instead of a silent fallback (SwitchStt) -->
-            <StackPanel x:Name="SttAsk" Visibility="Collapsed" Margin="4,10,0,0">
-              <TextBlock x:Name="SttAskText" FontSize="12" TextWrapping="Wrap"/>
-              <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                <Button x:Name="SttAskGet" Content="{DynamicResource Str_SttAskGet}" Style="{StaticResource Flat}" Height="30" FontSize="12" Padding="14,0"/>
-                <Button x:Name="SttAskCancel" Content="{DynamicResource Str_Cancel}" Style="{StaticResource Flat}" Height="30" FontSize="12" Padding="14,0" Margin="8,0,0,0"/>
-              </StackPanel>
-            </StackPanel>
+            <TextBlock x:Name="SysStatus" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="4,14,0,0"/>
             <StackPanel Orientation="Horizontal" Margin="4,14,0,6">
               <TextBlock Text="{DynamicResource Str_SecLang}" Style="{StaticResource Label}" Margin="0"/>
               <local:HelpTip Text="{DynamicResource Str_LangTip}"/>
@@ -554,6 +502,16 @@
                 <RadioButton x:Name="UiLangEn" Content="English" GroupName="uilang" Style="{StaticResource Seg}"/>
               </UniformGrid>
             </Border>
+            <StackPanel Orientation="Horizontal" Margin="4,14,0,6">
+              <TextBlock Text="{DynamicResource Str_SecSttCtx}" Style="{StaticResource Label}" Margin="0"/>
+              <local:HelpTip Text="{DynamicResource Str_SttCtxTip}"/>
+            </StackPanel>
+            <TextBox x:Name="SttContextBox" Style="{StaticResource Field}" Height="78" AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" Padding="10,8"/>
+            <Grid Margin="0,6,0,0">
+              <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="10"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <TextBlock x:Name="SttContextHint" Text="{DynamicResource Str_SttCtxHint}" Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center"/>
+              <Button x:Name="SttContextSaveBtn" Grid.Column="2" Content="{DynamicResource Str_SaveBtn}" Style="{StaticResource Flat}" Height="30" FontSize="12"/>
+            </Grid>
             <TextBlock Margin="4,16,0,0" Foreground="{DynamicResource Sub}" FontSize="12">
               <Run Text="{DynamicResource Str_ToVoice1}"/><Hyperlink x:Name="ToVoiceLink"
                 Foreground="{DynamicResource Accent}"><Run Text="{DynamicResource Str_ToVoiceLink}"/></Hyperlink><Run Text="."/>

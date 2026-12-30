@@ -119,6 +119,7 @@ namespace ClawVoice
                 "Писк в начале и в конце записи и когда помощник ждёт следующую фразу. Карточка на экране показывает запись и без него.",
                 "Plays a short tone when recording starts, ends, and during follow-up listening. The on-screen overlay still shows status without cues."),
             ["BeepSub"] = ("Писк при нажатии кнопки и в конце записи", "Beep on button press and end of recording"),
+            ["BeepVolLabel"] = ("Громкость сигнала", "Cue volume"),
             ["LogTitle"] = ("Журнал диктовки", "Dictation log"),
             ["LogTip"] = (
                 "dictate.log в папке программы: что распознано и выполнено, ошибки. Помогает разобраться, если что-то не сработало. Выключено: в файл пишутся только ошибки.",
@@ -128,7 +129,7 @@ namespace ClawVoice
             ["AutostartTip"] = (
                 "SaySo запускается при входе в Windows вместе с диктовкой. Выключено: запуск с ярлыка.",
                 "Starts SaySo and dictation automatically at Windows logon. When disabled, launch from shortcut."),
-            ["AutostartSub"] = ("Помощник, диктовка и модель (если не выгружена)", "Assistant, dictation and model (if enabled)"),
+            ["AutostartSub"] = ("Помощник и диктовка TinyASR", "Assistant and TinyASR dictation"),
 
             ["SecKeys"] = ("СОЧЕТАНИЯ КЛАВИШ", "HOTKEYS"),
             ["KeysTip"] = (
@@ -279,8 +280,8 @@ namespace ClawVoice
             // Recognition (System) tab
             ["SecStt"] = ("МОДЕЛЬ РАСПОЗНАВАНИЯ", "SPEECH MODEL"),
             ["SttTip"] = (
-                "GigaAM v4: модель Сбера (RU/EN) с пунктуацией, быстрая на NPU (~0.5 с, компиляция ~1 мин). Whisper turbo: лучше сохраняет англицизмы латиницей, на NPU готовится ~6 мин.",
-                "GigaAM v4: Sber RU/EN model with punctuation (~0.5 s on NPU, ~1 min first compile). Whisper turbo: better for English words in Russian speech (~6 min first NPU compile)."),
+                "TinyASR (Telegram): сверхлёгкая INT4-модель (36 МБ, CPU, EN/RU/UK + пунктуация и автоопределение языка).",
+                "TinyASR (Telegram): ultra-light INT4 model (36 MB, CPU, EN/RU/UK + punctuation and auto language detection)."),
             ["SttSmall"] = ("Быстрая", "Fast"),
             ["SttTurbo"] = ("Точная", "Accurate"),
             ["SttGigaam"] = ("GigaAM v4", "GigaAM v4"),
@@ -299,12 +300,18 @@ namespace ClawVoice
             ["UiLangTip"] = (
                 "Авто следует за языком интерфейса Windows. Язык распознавания речи выше задаётся отдельно.",
                 "Auto follows the Windows display language. Speech recognition language above is configured independently."),
+            ["SecSttCtx"] = ("СЛОВАРЬ ТЕРМИНОВ (TINYASR)", "CUSTOM TERMS (TINYASR)"),
+            ["SttCtxTip"] = (
+                "Слова, бренды и термины (до ~32 шт., через запятую или с новой строки), которые TinyASR подтягивает при распознавании речи. Применяется сразу без перезапуска.",
+                "Words, brands, and technical terms (up to ~32, comma- or newline-separated) boosted by TinyASR during decoding. Applies immediately without restart."),
+            ["SttCtxHint"] = ("Через запятую или с новой строки (до ~32 терминов)", "Comma- or newline-separated (up to ~32 terms)"),
+            ["SttCtxSaved"] = ("Словарь сохранён, работает сразу", "Terms saved, active immediately"),
             ["ToVoice1"] = ("Выбор микрофона и проверка записи: на вкладке ", "Microphone selection and recording test: on the "),
             ["ToVoiceLink"] = ("«Звук и голос»", "Sound & Voice tab"),
             ["SecDlModels"] = ("СКАЧАННЫЕ МОДЕЛИ", "DOWNLOADED MODELS"),
             ["DlModelsTip"] = (
-                "Модели можно скачать и удалить. Ту, что сейчас распознаёт речь, удалить нельзя: сначала выберите другую. Gemma скачивается на вкладке «Помощник».",
-                "Download or remove models here. The currently active speech model cannot be deleted until you switch to another one. Gemma is managed on the Assistant tab."),
+                "Единственная модель распознавания речи — Telegram TinyASR (~36 МБ). Её можно скачать заново, если файлы повреждены или удалены.",
+                "The speech recognition engine is Telegram TinyASR (~36 MB). Re-download it here if files are missing."),
 
             // More tab
             ["SecFolders"] = ("ПАПКИ С ПРОГРАММАМИ", "APP FOLDERS"),
@@ -439,6 +446,9 @@ namespace ClawVoice
             ["ModGigaamTitle"] = ("GigaAM v4 (Сбер, RU/EN, пунктуация)", "GigaAM v4 (Sber, RU/EN, punctuation)"),
             ["ModGigaamShort"] = ("GigaAM v4", "GigaAM v4"),
             ["ModGigaamNote"] = ("NPU/GPU/CPU, первый запуск на NPU ~1 мин", "NPU/GPU/CPU, first NPU compile ~1 min"),
+            ["ModTinyAsrTitle"] = ("TinyASR (Telegram, EN/RU/UK, пунктуация)", "TinyASR (Telegram, EN/RU/UK, punctuation)"),
+            ["ModTinyAsrShort"] = ("TinyASR", "TinyASR"),
+            ["ModTinyAsrNote"] = ("работает на CPU, сверхлёгкая (INT4), скачивается с GitHub", "runs on CPU, ultra-light (INT4), downloads from GitHub"),
             ["ModGemmaTitle"] = ("Gemma 3 4B, языковая модель", "Gemma 3 4B language model"),
             ["ModGemmaNote"] = ("~4 ГБ памяти, нужен токен", "~4 GB RAM, token required"),
             ["ModelsReadErr"] = ("Не удалось прочитать модели: {0}", "Failed to list models: {0}"),

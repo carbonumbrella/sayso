@@ -2546,35 +2546,31 @@ GEMMA_STATE = os.path.join(HERE, "gemma_state.txt")  # "off": unloaded on purpos
 
 def provider():
     cfg = voice_settings.get("llm") or {}
-    prov = cfg.get("provider", "npu")
+    prov = cfg.get("provider", "none")
     if voice_settings.get("offline") and prov in ("cloud", "server"):
         return "none"  # offline mode: nothing leaves the PC (an own server counts as network too; Settings greys both)
-    return prov if prov in ("none", "npu", "server", "cloud") else "npu"
+    return prov if prov in ("none", "server", "cloud") else "none"
 
 
 def llm_endpoint():
-    url = ((voice_settings.get("llm") or {}).get("url") or "http://127.0.0.1:8081").rstrip("/")
-    # a bare host (Ollama, LM Studio, our server) gets /v1; a URL with its own path is used as given
+    url = ((voice_settings.get("llm") or {}).get("url") or "").rstrip("/")
+    # a bare host (Ollama, LM Studio) gets /v1; a URL with its own path is used as given
     # (Gemini: https://generativelanguage.googleapis.com/v1beta/openai)
     return url + "/v1" if urllib.parse.urlparse(url).path in ("", "/") else url
 
 
 def llm_request(body):
-    """POST /chat/completions to the configured model. Our npu_server understands "prefix"/"stop"/plain-text
-    "stream"; other servers get a plain OpenAI request (+ model name, + API key)."""
-    prov, cfg = provider(), voice_settings.get("llm") or {}
-    if prov != "npu":
-        # without our forced '{"tool": "' prefix a cloud model may open with a ```json line: the "\n" stop
-        # would cut the whole answer, so it goes too
-        body = {k: v for k, v in body.items() if k not in ("prefix", "repetition_penalty", "stop")}
-        if not body.get("stream"):
-            body.pop("stream", None)
-        if "generativelanguage.googleapis.com" in llm_endpoint():
-            body["reasoning_effort"] = "minimal"  # Gemini 3 thinks by default: 3.8 s -> 1.2 s for a short reply
-        if cfg.get("model"):
-            body["model"] = cfg["model"]
+    """POST /chat/completions to the configured OpenAI-compatible model (Gemini or own server)."""
+    cfg = voice_settings.get("llm") or {}
+    body = {k: v for k, v in body.items() if k not in ("prefix", "repetition_penalty", "stop")}
+    if not body.get("stream"):
+        body.pop("stream", None)
+    if "generativelanguage.googleapis.com" in llm_endpoint():
+        body["reasoning_effort"] = "minimal"  # Gemini 3 thinks by default: 3.8 s -> 1.2 s for a short reply
+    if cfg.get("model"):
+        body["model"] = cfg["model"]
     headers = {"Content-Type": "application/json"}
-    key = voice_settings.secret("llm_api_key") if prov in ("server", "cloud") else ""
+    key = voice_settings.secret("llm_api_key") if provider() in ("server", "cloud") else ""
     if key:
         headers["Authorization"] = "Bearer " + key
     return urllib.request.Request(llm_endpoint() + "/chat/completions", json.dumps(body).encode("utf-8"), headers)
@@ -2602,18 +2598,8 @@ def bare():
 
 
 def gemma_on():
-    """A language model can be used now: provider set, and the built-in NPU one not unloaded on purpose."""
-    prov = provider()
-    if prov == "none":
-        return False
-    if prov != "npu":
-        return True
-    if not voice_settings.gemma_dir():
-        return False  # not downloaded (Settings -> Model)
-    try:
-        return open(GEMMA_STATE).read().strip() == "on"
-    except OSError:
-        return False  # unloaded by default: ~3.7 GB of RAM for little gain; "загрузи Гемму" loads it
+    """An external language model (Gemini or own server) is configured and allowed."""
+    return provider() in ("server", "cloud")
 
 
 def llm():
@@ -2664,20 +2650,10 @@ def llm_voice():
 
 
 def gemma_load(on, ru=None):
-    """'загрузи / выгрузи Гемму': the state file is the switch, ensure_server() never starts Gemma while off."""
+    """Local Gemma NPU server has been removed."""
     ru = _ru() if ru is None else ru
-    if on and not voice_settings.gemma_dir():
-        return ("Gemma не скачана. Её можно скачать в настройках, вкладка «Помощник», вариант «Локально»" if ru
-                else "Gemma is not downloaded. Download it in Settings > Assistant > Local")
-    with open(GEMMA_STATE, "w") as f:
-        f.write("on" if on else "off")
-    if on:
-        threading.Thread(target=ensure_server, daemon=True).start()
-        return "Загружаю Gemma, это секунд десять" if ru else "Loading Gemma, about ten seconds"
-    _ps_out("Get-CimInstance Win32_Process -Filter \"Name='pythonw.exe' or Name='python.exe'\" | "
-            "? { $_.CommandLine -match 'npu_server' } | % { Stop-Process -Id $_.ProcessId -Force }", timeout=15)
-    return ("Gemma выгружена, память свободна. Простые команды работают" if ru
-            else "Gemma unloaded, RAM freed. Built-in commands stay active")
+    return ("Локальная Gemma убрана из SaySo. Подключите облачную модель или свой сервер в настройках, вкладка «Помощник»." if ru
+            else "Local Gemma was removed from SaySo. Configure a cloud model or custom server in Settings > Assistant.")
 
 
 def ask_text(prompt, on_sentence=None):
@@ -2689,16 +2665,7 @@ def ask_text(prompt, on_sentence=None):
 
 
 def _stream_pieces(r):
-    """Text as the model writes it: our npu_server sends plain text, other servers (Gemini, OpenAI-compatible)
-    server-sent events ("data: {...choices[0].delta.content...}")."""
-    if provider() == "npu":
-        import codecs
-        dec = codecs.getincrementaldecoder("utf-8")("ignore")  # a character split between chunks waits for the rest
-        while chunk := r.read1(256):
-            text = dec.decode(chunk)
-            if text:
-                yield text
-        return
+    """Text as the model writes it from server-sent events ('data: {...choices[0].delta.content...}')."""
     for line in r:
         line = line.decode("utf-8", "ignore").strip()
         if not line.startswith("data:"):
@@ -2822,26 +2789,8 @@ CLAIMS = re.compile(r"(включен|выключен|отключен|откр
 
 
 def ensure_server():
-    """Start the Gemma NPU server if it is down. Returns True when ready."""
-    if not gemma_on():
-        return False
-    if provider() != "npu":
-        return True
-    try:
-        urllib.request.urlopen(llm_endpoint() + "/models", timeout=3)
-        return True
-    except Exception:
-        pass
-    report("Gemma загружается, это секунд десять" if _ru() else "Loading Gemma, about ten seconds", ok=True)
-    subprocess.Popen([PYW, os.path.join(HERE, "npu_server.py")], cwd=HERE)
-    for _ in range(80):
-        time.sleep(2)
-        try:
-            urllib.request.urlopen(llm_endpoint() + "/models", timeout=3)
-            return True
-        except Exception:
-            pass
-    return False
+    """Returns True when an external LLM provider is configured and enabled."""
+    return gemma_on()
 
 
 def ask_gemma(text):
@@ -3899,12 +3848,8 @@ def handle(text, dry=False):
             _finish(text, None)
             return
         if not gemma_on():
-            if provider() == "npu" and voice_settings.gemma_dir():
-                PENDING["load"] = time.time() + 20
-                report("Без Gemma это не умею. Загрузить её?" if ru else "That requires Gemma. Load it now?", vocal=True)
-            else:
-                report(("Это я умею только с языковой моделью. Её можно подключить в настройках, вкладка «Помощник»" if ru
-                        else "That requires a language model. Configure one in Settings > Assistant"), vocal=True)
+            report(("Это я умею только с языковой моделью. Её можно подключить в настройках, вкладка «Помощник»" if ru
+                    else "That requires a language model. Configure one in Settings > Assistant"), vocal=True)
             _finish(text, None)
             return
         plan = ask_gemma(text)

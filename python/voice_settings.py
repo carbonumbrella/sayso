@@ -11,7 +11,6 @@ LEGACY = os.path.join(HERE, "voice_settings.json")  # before 2026-10-29 the sett
 
 # Gemma 3 4B for the NPU server, next to the code (any install folder). Gated on Hugging Face: downloaded only
 # with the user's own token after they accept Google's license ("sayso_cli.py gemma-download").
-GEMMA_REPO = "OpenVINO/gemma-3-4b-it-int4-cw-ov"
 # Silero voice (optional, downloaded from Settings): its own venv with torch, so torch never enters the main one
 TTS_DIR = os.path.join(HERE, "tts")
 TTS_PYTHON = os.path.join(TTS_DIR, ".venv", "Scripts", "pythonw.exe")
@@ -29,58 +28,35 @@ def voice_loaded_wanted():
         return open(VOICE_STATE).read().strip() == "on"
     except OSError:
         return False
-GEMMA_FILES = [f"openvino_{p}.{e}" for p in ("language_model", "text_embeddings_model", "tokenizer", "detokenizer")
-               for e in ("xml", "bin")]
 
 
-def gemma_dir():
-    """The folder with a complete Gemma model, or None. "-intel" is the name of the first manual download."""
-    for name in ("gemma-3-4b-it-int4-cw-ov", "gemma-3-4b-it-int4-cw-ov-intel"):
-        d = os.path.join(HERE, name)
-        if all(os.path.isfile(os.path.join(d, f)) for f in GEMMA_FILES):
-            return d
-    return None
-
-
-# Whisper speech models (OpenVINO IRs on Hugging Face), installed and removed in the settings. Setting stt_model:
-# "small" fast and light, "turbo" (large-v3-turbo) accurate; "auto" = turbo on a GPU, small on an NPU or a CPU.
-# Measured on the MSI Claw 8 AI+ (Lunar Lake), 16 s of speech, error rate quiet / over music:
-#   small CPU 2.3 s, GPU 0.8 s, NPU 0.35 s, 7% / 21%;  turbo GPU 0.5 s, NPU 1.6 s (fp16), 0% / 4%;  turbo CPU 9.5 s.
-# The Lunar Lake NPU loses the device on every int8 build of turbo, so the NPU gets its own fp16 build
-# (first compile ~6 min, then cached).
+# Speech recognition model: Telegram TinyASR (INT4 Zipformer, EN/RU/UK + optional tinylid auto language ID).
 WHISPER = {
-    "gigaam-v4": {
-        "dir": "gigaam-v4-rnnt-ov",
-        "repo": "",
-        "url": "https://github.com/carbonumbrella/sayso/releases/download/models-gigaam-v4/gigaam-v4-rnnt-ov.zip",
-        "mb": 481,
-        "devices": ("NPU", "GPU", "CPU"),
-        "engine": "gigaam",
+    "tinyasr": {
+        "dir": "tinyasr-en-ru-uk",
+        "files": [
+            ("en-ru-uk.tzf", "https://github.com/dkaraush/tinyasr/raw/main/models/en-ru-uk.tzf.gz"),
+            ("tinylid.bin", "https://github.com/dkaraush/tinyasr/raw/main/models/tinylid.bin.gz"),
+        ],
+        "mb": 36,
+        "devices": ("CPU",),
+        "engine": "tinyasr",
     },
-    "turbo": {"repo": "OpenVINO/whisper-large-v3-turbo-int8-ov", "mb": 789, "devices": ("GPU", "CPU")},
-    "turbo-npu": {"repo": "OpenVINO/whisper-large-v3-turbo-fp16-ov", "mb": 1552, "devices": ("NPU",)},
 }
-WHISPER_FILES = [f"openvino_{p}_model.{e}" for p in ("encoder", "decoder") for e in ("xml", "bin")] + \
-                [f"openvino_{p}.{e}" for p in ("tokenizer", "detokenizer") for e in ("xml", "bin")]
-GIGAAM_FILES = ["encoder_static.xml", "encoder_static.bin", "e2e_decoder.npz", "frontend.npz", "e2e_vocab.json"]
+TINYASR_FILES = ["en-ru-uk.tzf", "tinylid.bin"]
 
 
-def whisper_dir(key):
-    w = WHISPER[key]
-    return os.path.join(HERE, w.get("dir") or w["repo"].split("/")[1])
+def whisper_dir(key="tinyasr"):
+    return os.path.join(HERE, WHISPER["tinyasr"]["dir"])
 
 
-def whisper_complete(key):
+def whisper_complete(key="tinyasr"):
     """All files there: an interrupted download leaves the folder half full."""
-    files = GIGAAM_FILES if WHISPER[key].get("engine") == "gigaam" else WHISPER_FILES
-    return all(os.path.isfile(os.path.join(whisper_dir(key), f)) for f in files)
+    return all(os.path.isfile(os.path.join(whisper_dir("tinyasr"), f)) for f in TINYASR_FILES)
 
 
-def whisper_key(size, device):
-    """Catalog entry for a model ("gigaam-v4" / "turbo" / "auto") on a device."""
-    if size == "turbo":
-        return "turbo-npu" if device == "NPU" else "turbo"
-    return "gigaam-v4"
+def whisper_key(size=None, device=None):
+    return "tinyasr"
 
 
 def assistant_on():
@@ -105,6 +81,12 @@ def T(ru, en):
     return ru if ui_lang() == "ru" else en
 
 
+DEFAULT_STT_CONTEXT = (
+    "SaySo, TinyASR, GigaAM, Whisper, OpenVINO, Silero, Gemma, ClawTweaks, ClawAmbilight, "
+    "ClawHub, MSI Claw, Lunar Lake, Carbon Lake, OptiScaler, GameBar, AntiGravity, "
+    "Telegram, GitHub, PowerShell, Rust, WebView2, WebView, NPU, TDP, FPS"
+)
+
 DEFAULTS = {
     "follow_sec": 6, "warm_mic": True, "tts_rate": 0, "tts_volume": 100, "tts_voice": "",
     "tts_engine": "windows", "silero_voice": "xenia", "tts_device": "auto",
@@ -115,13 +97,11 @@ DEFAULTS = {
     "assistant_name": "Сэйсо",               # the wake word and how the assistant calls itself
     # Whisper spellings heard over music on the Claw (е/э/ё are equal in wake.py)
     "wake_names": ["сэйсо", "сэйс", "сэйса", "сэйзо", "сэй со", "сэйсуа", "ces"],
-    "llm": {"provider": "none", "url": "http://127.0.0.1:8081", "model": ""},  # none | npu (= local) | server | cloud
+    "llm": {"provider": "none", "url": "", "model": ""},  # none | server | cloud
     "app_folders": [],                       # extra folders searched for programs and games ("открой …")
-    "llm_device": "auto",                    # the local Gemma: auto (NPU > Intel GPU > CPU) | NPU | GPU | CPU
     "offline": False,                        # no web search, weather, Wikipedia, cloud model
     "mic_device": "",                        # input device name ("" = system default)
-    "stt_device": "auto",                    # auto | NPU | GPU | CPU
-    "stt_model": "auto",                     # auto | gigaam-v4 | turbo (see WHISPER)
+    "stt_context": DEFAULT_STT_CONTEXT,      # custom terms boosted by TinyASR context biasing
     "assistant": True,                       # False = dictation only (installer's minimal setup)
     "plugins_disabled": [],
     "screenshot_clipboard": True,            # every screenshot is also copied to the clipboard

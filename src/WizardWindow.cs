@@ -22,7 +22,6 @@ namespace ClawVoice
         readonly StackPanel _body;
         readonly Button _back, _next;
         int _page;
-        JsonObject _hw = new();
 
         static Style S(string key) => (Style)Application.Current.FindResource(key);
 
@@ -54,7 +53,7 @@ namespace ClawVoice
             foreach (var c in new UIElement[] { _title, _text, _body, buttons }) panel.Children.Add(c);
             Content = new Border { Style = S("Frame"), Child = panel };
             MouseLeftButtonDown += (_, _) => { try { DragMove(); } catch { } };
-            Task.Run(() => _hw = Stack.Cli("hw"));
+
             Show(0);
         }
 
@@ -182,10 +181,8 @@ namespace ClawVoice
                     _text.Text = Lang.T(
                         "Без модели работают все команды, диктовка и ответы из интернета. Модель нужна для свободного разговора и сложных просьб.",
                         "All built-in commands, dictation and web lookups work without a language model. A model adds free conversation and complex requests.");
-                    // Gemini (free key) for everyone; Gemma only where there is an NPU (on a CPU it makes no sense)
-                    bool npu = (bool?)_hw["npu"] == true;
-                    bool gemma = (bool?)Stack.Cli("models")["gemma"] == true;
                     var prov = (string?)(s["llm"] as JsonObject)?["provider"] ?? "none";
+                    if (prov == "npu") prov = "none";
                     var mseg = new UniformGrid { Rows = 1 };
                     var keyPanel = new StackPanel { Visibility = prov == "cloud" ? Visibility.Visible : Visibility.Collapsed };
                     var note = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(4, 8, 0, 0) };
@@ -193,11 +190,8 @@ namespace ClawVoice
                     void Note(string code) => note.Text = code == "cloud"
                         ? Lang.T("Бесплатный ключ Gemini: нажмите «Получить ключ», войдите в Google-аккаунт, нажмите «Create API key» и вставьте ключ сюда.",
                                  "Free Gemini API key: click Get key, sign in with Google, click Create API key, and paste it below.")
-                        : code == "npu" ? (gemma ? Lang.T("Gemma уже скачана и будет работать на этом компьютере, без интернета.", "Gemma is already downloaded and runs locally offline.")
-                                                 : Lang.T("Gemma скачивается потом в настройках, вкладка «Помощник». Нужен бесплатный аккаунт Hugging Face.", "Download Gemma later in Settings > Assistant. Requires a free Hugging Face account."))
                         : Lang.T("Модель можно подключить позже на вкладке «Помощник».", "You can connect a model later on the Assistant tab.");
                     var options = new List<(string, string)> { (Lang.T("Без модели", "No model"), "none"), (Lang.T("Gemini, бесплатно", "Gemini (free)"), "cloud") };
-                    options.Add((Lang.T("Локально", "Local"), "npu"));
                     foreach (var (title, code) in options)
                     {
                         var rb = new RadioButton { Content = title, GroupName = "wprov", Style = S("Seg"), IsChecked = prov == code };
@@ -206,7 +200,7 @@ namespace ClawVoice
                             SettingsWindow.Set("llm", new JsonObject
                             {
                                 ["provider"] = code,
-                                ["url"] = code == "cloud" ? "https://generativelanguage.googleapis.com/v1beta/openai" : "http://127.0.0.1:8081",
+                                ["url"] = code == "cloud" ? "https://generativelanguage.googleapis.com/v1beta/openai" : "",
                                 ["model"] = code == "cloud" ? "gemini-3.5-flash-lite" : ""
                             });
                             keyPanel.Visibility = code == "cloud" ? Visibility.Visible : Visibility.Collapsed;

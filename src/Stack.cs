@@ -21,7 +21,6 @@ namespace ClawVoice
         public static readonly string PythonW = Path.Combine(Dir, @".venv\Scripts\pythonw.exe");
         public static readonly string Python = Path.Combine(Dir, @".venv\Scripts\python.exe");
         public static readonly string ListenFile = Path.Combine(Dir, "listen_state.txt");
-        public static readonly string GemmaFile = Path.Combine(Dir, "gemma_state.txt");
         public static readonly string SettingsFile = Path.Combine(UserDir, "settings.json");
         public static readonly string LocationFile = Path.Combine(Dir, "location.json");
         public static readonly string CommandsFile = Path.Combine(Dir, "commands.txt");
@@ -29,7 +28,6 @@ namespace ClawVoice
         public static readonly string UserCommandsDir = Path.Combine(UserDir, "commands");
         public static readonly string UserPluginsDir = Path.Combine(UserDir, "plugins");
         public static readonly string BuiltinPluginsDir = Path.Combine(Dir, "plugins");
-        static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(1.5) };
 
         /// <summary>The folder above app\ (the exe's folder) that holds dictate.py; the old fixed path as a fallback.</summary>
         static string FindAppDir()
@@ -169,19 +167,6 @@ namespace ClawVoice
         {
             get { try { return File.ReadAllText(ListenFile).Trim() != "0"; } catch { return true; } }
             set => File.WriteAllText(ListenFile, value ? "1" : "0");  // dictate.py applies it within 5 s
-        }
-
-        public static bool GemmaWanted
-        {
-            get { try { return File.ReadAllText(GemmaFile).Trim() == "on"; } catch { return false; } }  // unloaded by default
-            set => File.WriteAllText(GemmaFile, value ? "on" : "off");
-        }
-
-        /// <summary>The Gemma server answers on :8081 (loaded on the NPU, not just started).</summary>
-        public static bool GemmaReady()
-        {
-            try { return Http.GetAsync("http://127.0.0.1:8081/v1/models").Result.IsSuccessStatusCode; }
-            catch { return false; }
         }
 
         public static void Open(string path)

@@ -21,7 +21,7 @@ namespace ClawVoice
 {
     public sealed class App : Application
     {
-        const string Dictate = "dictate.py", Server = "npu_server.py";
+        const string Dictate = "dictate.py";
         const int OverlayPort = 47330, ConfirmPort = 47331;
         public const string QuitEvent = "Local\\SaySo.Quit", ShowEvent = "Local\\SaySo.Show";
 
@@ -31,9 +31,8 @@ namespace ClawVoice
         readonly DispatcherTimer _watch = new() { Interval = TimeSpan.FromSeconds(10) };  // one WMI scan per tick
         bool _dictationWanted = true;
         public bool DictationWanted => _dictationWanted;
-        public static volatile bool DictationRunning, GemmaLoaded;  // last supervisor scan, for the Settings window
+        public static volatile bool DictationRunning;  // last supervisor scan, for the Settings window
         int _dictateRestarts;
-        DateTime _serverStartedAt = DateTime.MinValue;
         static volatile string _status = "";
         bool _brokenShown;
         Mutex? _overlayMutex;
@@ -233,22 +232,12 @@ namespace ClawVoice
                 }
                 else if (dictate) _dictateRestarts = 0;
 
-                bool server = Stack.Has(py, Server);
-                // Gemma: start when wanted (replaces the Startup shortcut); give a fresh start 3 min to load
-                if (Stack.GemmaWanted && !server && DateTime.Now - _serverStartedAt > TimeSpan.FromMinutes(3))
-                {
-                    _serverStartedAt = DateTime.Now;
-                    Stack.Start(Server);
-                }
-                bool ready = server && Stack.GemmaReady();
-                DictationRunning = dictate; GemmaLoaded = ready;
+                DictationRunning = dictate;
                 _status = Lang.T(
                     $"Диктовка: {(dictate ? "работает" : _dictationWanted ? "запускается" : "выключена")} · " +
-                    $"слушание: {(Stack.Listening ? "вкл" : "выкл")} · " +
-                    $"Gemma: {(ready ? "загружена" : Stack.GemmaWanted ? "загружается" : "выгружена")}",
+                    $"слушание: {(Stack.Listening ? "вкл" : "выкл")}",
                     $"Dictation: {(dictate ? "running" : _dictationWanted ? "starting" : "off")} · " +
-                    $"wake listening: {(Stack.Listening ? "on" : "off")} · " +
-                    $"Gemma: {(ready ? "loaded" : Stack.GemmaWanted ? "loading" : "unloaded")}");
+                    $"wake listening: {(Stack.Listening ? "on" : "off")}");
             }
             catch (Exception e) { Log.Write("supervise: " + e.Message); }
         }
@@ -275,12 +264,12 @@ namespace ClawVoice
             }), null, ms, Timeout.Infinite);
         }
 
-        static readonly string[] Commands = { "dictation-on", "dictation-off", "gemma-on", "gemma-off" };
+        static readonly string[] Commands = { "dictation-on", "dictation-off" };
 
         static string? Command(string[] args)
         {
             for (int i = 0; i + 1 < args.Length; i++)
-                if (args[i] is "--dictation" or "--gemma" && args[i + 1] is "on" or "off")
+                if (args[i] is "--dictation" && args[i + 1] is "on" or "off")
                     return args[i].TrimStart('-') + "-" + args[i + 1];
             return null;
         }
@@ -288,8 +277,7 @@ namespace ClawVoice
         void Exec(string command) => Task.Run(() =>
         {
             Log.Write("command " + command);
-            if (command.StartsWith("dictation")) SetDictation(command.EndsWith("on"));
-            else SetGemma(command.EndsWith("on"));
+            SetDictation(command.EndsWith("on"));
         });
 
         public void SetDictation(bool on)
@@ -322,27 +310,15 @@ namespace ClawVoice
             _trainer.Activate();
         }
 
-        public void SetGemma(bool on)
-        {
-            Stack.GemmaWanted = on;
-            if (on) { _serverStartedAt = DateTime.Now; Stack.Start(Server); }
-            else Stack.Stop(Server);
-            Dispatcher.BeginInvoke(() => _overlay.ShowMessage(new Msg { Kind = "info", Title = "Gemma",
-                Text = on ? Lang.T("Загружаю, это секунд десять", "Loading, takes about ten seconds")
-                          : Lang.T("Выгружена, память свободна. Простые команды работают", "Unloaded, memory freed. Built-in commands work") }));
-            Supervise();
-        }
-
         // ---------------- tray menu
 
-        Forms.ToolStripMenuItem? _tStatus, _tDict, _tListen, _tGemma, _tSettings, _tAmbi, _tCmds, _tLog, _tRestart, _tExit;
+        Forms.ToolStripMenuItem? _tStatus, _tDict, _tListen, _tSettings, _tAmbi, _tCmds, _tLog, _tRestart, _tExit;
 
         public void RefreshTrayTexts()
         {
             if (_tDict != null) _tDict.Text = Lang.T("Диктовка и голосовые команды", "Dictation & voice commands");
             if (_tRestart != null) _tRestart.Text = Lang.T("Перезапустить диктовку", "Restart dictation");
             if (_tListen != null) _tListen.Text = Lang.T("Откликаться на имя", "Wake word listening");
-            if (_tGemma != null) _tGemma.Text = Lang.T("Gemma загружена", "Gemma loaded");
             if (_tSettings != null) _tSettings.Text = Lang.T("Настройки…", "Settings...");
             if (_tAmbi != null) _tAmbi.Text = Lang.T("Подсветка…", "Ambilight...");
             if (_tCmds != null) _tCmds.Text = Lang.T("Список команд", "Commands list");
@@ -365,13 +341,10 @@ namespace ClawVoice
             });
             _tListen = new Forms.ToolStripMenuItem();
             _tListen.Click += (_, _) => { Stack.Listening = !Stack.Listening; Task.Run(Supervise); };
-            _tGemma = new Forms.ToolStripMenuItem();
-            _tGemma.Click += (_, _) => Task.Run(() => SetGemma(!Stack.GemmaWanted));
             m.Items.Add(_tStatus);
             m.Items.Add(new Forms.ToolStripSeparator());
             m.Items.Add(_tDict);
             m.Items.Add(_tListen);
-            m.Items.Add(_tGemma);
             m.Items.Add(new Forms.ToolStripSeparator());
             _tSettings = new Forms.ToolStripMenuItem("", null, (_, _) => ShowSettings());
             m.Items.Add(_tSettings);
@@ -395,7 +368,6 @@ namespace ClawVoice
                 _tStatus.Text = string.IsNullOrEmpty(_status) ? Lang.T("Проверяю…", "Checking...") : _status.Replace(" · ", "\n");
                 _tDict.Checked = _dictationWanted;
                 _tListen.Checked = Stack.Listening;
-                _tGemma.Checked = Stack.GemmaWanted;
                 _tLog.Enabled = SettingsWindow.DictationLogOn;
             };
             return m;
@@ -435,9 +407,9 @@ namespace ClawVoice
         void Exit(bool stopStack)
         {
             _watch.Stop();
-            if (stopStack)  // everything out of memory: dictation (its mic and PowerShell helpers end with it), Gemma, hotkeys
+            if (stopStack)  // everything out of memory: dictation (its mic and PowerShell helpers end with it), hotkeys
             {
-                Stack.Stop(Dictate); Stack.Stop(Server);
+                Stack.Stop(Dictate);
                 Hotkeys.Quit();
             }
             _tray.Visible = false;

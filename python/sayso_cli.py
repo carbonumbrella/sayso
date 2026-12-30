@@ -32,26 +32,7 @@ def mics():
 
 
 def hw():
-    info = {"openvino": [], "npu": False, "gpu": "", "nvidia": False}
-    try:
-        import openvino as ov
-        core = ov.Core()
-        info["openvino"] = core.available_devices
-        info["npu"] = "NPU" in info["openvino"]
-        if "GPU" in info["openvino"]:
-            info["gpu"] = core.get_property("GPU", "FULL_DEVICE_NAME")
-    except Exception as e:
-        info["error"] = repr(e)
-    try:
-        import subprocess
-        r = subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True, timeout=5)
-        info["nvidia"] = r.returncode == 0 and "GPU" in r.stdout
-    except Exception:
-        pass
-    # NPU first (low power, frees the GPU for games), then an Intel GPU via OpenVINO, else the CPU.
-    # NVIDIA via faster-whisper is not bundled yet: an NVIDIA-only PC uses the CPU path.
-    info["recommend"] = "NPU" if info["npu"] else "GPU" if "intel" in info["gpu"].lower() else "CPU"
-    return info
+    return {"openvino": [], "npu": False, "gpu": "", "nvidia": False, "recommend": "CPU"}
 
 
 STATE_FILE = os.path.join(HERE, "stt_state.json")  # dictate.py: the Whisper folder it has loaded, one being prepared
@@ -78,9 +59,6 @@ def models():
         d = voice_settings.whisper_dir(key)
         info[key] = {"installed": voice_settings.whisper_complete(key), "mb": w["mb"], "devices": list(w["devices"]),
                      "active": os.path.basename(d) == act, "dir": os.path.basename(d)}
-    g = voice_settings.gemma_dir()
-    info["gemma"] = {"installed": g is not None, "mb": 3300, "devices": ["NPU"], "dir": os.path.basename(g or ""),
-                     "active": g is not None and voice_settings.get("llm").get("provider") == "npu"}
     out = {k: v["installed"] for k, v in info.items()}
     out["info"] = info
     out["state"] = stt_state()
@@ -88,17 +66,8 @@ def models():
 
 
 def remove(key):
-    """Delete a model folder (and its compiled NPU cache). The one dictation has loaded stays."""
+    """Delete a model folder. The one dictation has loaded stays."""
     import shutil
-    if key == "gemma":
-        d = voice_settings.gemma_dir()
-        if not d:
-            return {"ok": True}
-        if voice_settings.get("llm").get("provider") == "npu":
-            raise RuntimeError(voice_settings.T("Gemma выбрана на вкладке «Помощник»: сначала выберите там другой вариант",
-                                               "Gemma is active on the Assistant tab: select another option there first"))
-        shutil.rmtree(d)
-        return {"ok": True}
     if key not in voice_settings.WHISPER:
         raise RuntimeError(f"unknown model {key!r}")
     d = voice_settings.whisper_dir(key)
@@ -107,9 +76,6 @@ def remove(key):
                                            "this speech model is currently active: switch to another one first"))
     if os.path.isdir(d):
         shutil.rmtree(d)
-    cache = os.path.join(HERE, "npu_cache", os.path.basename(d))
-    if os.path.isdir(cache):
-        shutil.rmtree(cache, ignore_errors=True)
     return {"ok": True}
 
 
@@ -194,106 +160,56 @@ def tts_status():
     return st
 
 
-def gemma_download(token):
-    """Gemma for the NPU server: its packages, then the gated model with the user's own Hugging Face token
-    (the user accepted Google's license on the model page). The token is used once and not stored."""
-    import importlib.util, subprocess
-    if not token:
-        raise RuntimeError(voice_settings.T("вставьте токен Hugging Face", "paste your Hugging Face token"))
-    if not all(importlib.util.find_spec(m) for m in ("fastapi", "uvicorn", "pydantic")):
-        req = os.path.join(HERE, "requirements-npu.txt")
-        r = subprocess.run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "-q", "-r", req],
-                           capture_output=True, text=True)
-        if r.returncode:
-            raise RuntimeError(voice_settings.T("не установились пакеты сервера: ", "failed to install server packages: ") + (r.stderr or r.stdout).strip()[-300:])
-    dest = os.path.join(HERE, voice_settings.GEMMA_REPO.split("/")[1])
-    try:
-        snapshot_watched(voice_settings.GEMMA_REPO, dest, "gemma", 3300, token=token)  # resumes a partial download
-    except FetchError as e:
-        if e.kind == "GatedRepoError":  # (also what a wrong token gets: the gated files answer 401 as "no access")
-            raise RuntimeError(voice_settings.T(
-                "нет доступа: проверьте токен и примите лицензию Gemma на странице модели тем же аккаунтом",
-                "access denied: check your token and accept the Gemma license on its model page with the same account"))
-        if e.status == 401:
-            raise RuntimeError(voice_settings.T("токен не подошёл", "invalid token"))
-        raise
-    if not voice_settings.gemma_dir():
-        raise RuntimeError(voice_settings.T("модель скачалась не полностью, запустите загрузку ещё раз",
-                                           "model download is incomplete, run download again"))
-    return {"model": dest}
-
-
-def download(key="auto"):
-    """A speech model by catalog key; "auto" (the installer) = the one setting stt_model wants on this PC's device."""
-    if key not in voice_settings.WHISPER:
-        key = voice_settings.whisper_key(voice_settings.get("stt_model"), hw()["recommend"])
+def download(key="tinyasr"):
+    """Download Telegram TinyASR (en-ru-uk.tzf + tinylid.bin) from GitHub."""
+    key = "tinyasr"
     dest = voice_settings.whisper_dir(key)
     if not voice_settings.whisper_complete(key):
-        url = voice_settings.WHISPER[key].get("url")
-        if url:
-            _download_zip(url, dest, key, voice_settings.WHISPER[key]["mb"])
-        else:
-            repo = voice_settings.WHISPER[key].get("repo")
-            if not repo:
-                raise RuntimeError("no download source configured for " + key)
-            snapshot_watched(repo, dest, key, voice_settings.WHISPER[key]["mb"])
+        _download_gz_files(voice_settings.WHISPER[key]["files"], dest, key, voice_settings.WHISPER[key]["mb"])
         if not voice_settings.whisper_complete(key):
             raise RuntimeError("the model download is incomplete")
     return {"model": dest, "key": key}
 
 
-def _download_zip(url, dest, key, total_mb):
-    """Download a model .zip archive (e.g. from GitHub Releases) with progress tracking and extract it."""
-    import tempfile, urllib.request, zipfile
+def _download_gz_files(files, dest, key, total_mb):
+    """Download gzip-compressed model files with progress tracking and atomic extraction."""
+    import gzip, shutil, urllib.request
     os.makedirs(dest, exist_ok=True)
-    tmp_zip = os.path.join(tempfile.gettempdir(), f"sayso_{key}.zip")
+    total_bytes = max(1, total_mb << 20)
+    done_total = 0
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "SaySo/0.3"})
-        with urllib.request.urlopen(req, timeout=60) as r:
-            total = int(r.headers.get("Content-Length") or (total_mb << 20))
-            done_bytes = 0
-            with open(tmp_zip, "wb") as f:
-                while True:
-                    chunk = r.read(256 * 1024)
-                    if not chunk:
-                        break
-                    f.write(chunk)
-                    done_bytes += len(chunk)
-                    _progress(key, done_bytes // (1 << 20), max(1, total // (1 << 20)))
-        with zipfile.ZipFile(tmp_zip, "r") as zf:
-            zf.extractall(dest)
-    finally:
-        for p in (tmp_zip, PROGRESS_FILE):
+        for filename, url in files:
+            out_path = os.path.join(dest, filename)
+            if os.path.isfile(out_path):
+                done_total += os.path.getsize(out_path)
+                continue
+            tmp_gz = out_path + ".gz.part"
+            tmp_out = out_path + ".part"
             try:
-                os.remove(p)
-            except OSError:
-                pass
-
-
-def prepare():
-    """Installer step after the download: compile the model dictation starts with for the NPU now (~80 s the first
-    time on the Claw), so the first start and the wizard's mic test do not wait for it. Same device rule and cache
-    folders as dictate.py; turbo for the NPU starts on small (compiled in the background later), so small is it."""
-    dev = (voice_settings.get("stt_device") or "auto").upper()
-    if dev == "AUTO":
-        dev = hw()["recommend"]
-    if dev != "NPU":
-        return {"skipped": dev}
-    key = voice_settings.whisper_key(voice_settings.get("stt_model"), "NPU")
-    if key == "turbo-npu":
-        return {"skipped": "turbo-npu"}
-    if not voice_settings.whisper_complete(key):
-        return {"skipped": key}
-    model = voice_settings.whisper_dir(key)
-    cache = os.path.join(HERE, "npu_cache", os.path.basename(model))
-    t = time.time()
-    if voice_settings.WHISPER[key].get("engine") == "gigaam":
-        import gigaam_stt
-        gigaam_stt.GigaAMPipeline(model, "NPU", cache_dir=cache)
-    else:
-        import openvino_genai as og
-        og.WhisperPipeline(model, "NPU", CACHE_DIR=cache)
-    return {"prepared": key, "seconds": round(time.time() - t, 1)}
+                req = urllib.request.Request(url, headers={"User-Agent": "SaySo/0.3"})
+                with urllib.request.urlopen(req, timeout=60) as r:
+                    with open(tmp_gz, "wb") as f:
+                        while True:
+                            chunk = r.read(256 * 1024)
+                            if not chunk:
+                                break
+                            f.write(chunk)
+                            done_total += len(chunk)
+                            _progress(key, done_total // (1 << 20), max(1, total_bytes // (1 << 20)))
+                with gzip.open(tmp_gz, "rb") as gz, open(tmp_out, "wb") as out_f:
+                    shutil.copyfileobj(gz, out_f, length=1024 * 1024)
+                os.replace(tmp_out, out_path)
+            finally:
+                for p in (tmp_gz, tmp_out):
+                    try:
+                        os.remove(p)
+                    except OSError:
+                        pass
+    finally:
+        try:
+            os.remove(PROGRESS_FILE)
+        except OSError:
+            pass
 
 
 def _dir_bytes(d):
@@ -308,78 +224,6 @@ def _dir_bytes(d):
 
 
 PROGRESS_FILE = os.path.join(HERE, "download_progress.json")  # read by the installer and Settings while a model downloads
-
-
-SLOW = (
-    "модель качается слишком медленно: huggingface.co почти не отдаёт файлы. Возможно, для скачивания "
-    "потребуется VPN. Запустите загрузку ещё раз, скачанное сохранится",
-    "model download stalled: huggingface.co is responding too slowly. A VPN may be required; retry to resume.")
-
-
-def snapshot_watched(repo, dest, key="", total_mb=0, token=None, window=90, min_rate=30_000):
-    """snapshot_download (it resumes: files already there are kept) that does not hang. Without a VPN (Russia, 2026-11)
-    only the hf_xet transfer crawls at ~1 KB/s; plain HTTP from huggingface.co ran at full speed there (244 MB in 36 s),
-    so the child process downloads with xet off. A crawl still ends the try instead of hanging the installer.
-    (hf-mirror.com was tried: huggingface_hub fails on it, its API redirects back to huggingface.co.)
-    Progress: download_progress.json."""
-    try:
-        res = _fetch_watched(repo, dest, "https://huggingface.co", token, key, total_mb, window, min_rate)
-        if res == "slow":
-            raise RuntimeError(voice_settings.T(*SLOW))
-        if res is not None:
-            raise res
-    finally:
-        try:
-            os.remove(PROGRESS_FILE)
-        except OSError:
-            pass
-
-
-class FetchError(RuntimeError):
-    def __init__(self, msg, kind="", status=0):
-        super().__init__(msg)
-        self.kind, self.status = kind, status
-
-
-def _fetch_watched(repo, dest, endpoint, token, key, total_mb, window, min_rate):
-    """One snapshot_download in a child process: None when done, "slow" when it crawled (killed), else the error."""
-    import subprocess
-    p = subprocess.Popen([sys.executable, os.path.abspath(__file__), "_fetch", repo, dest, endpoint],
-                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                         creationflags=0x08000000)
-    p.stdin.write((token or "").encode())
-    p.stdin.close()
-    mark, at = _dir_bytes(dest), time.time()
-    while p.poll() is None:
-        time.sleep(1)
-        now = _dir_bytes(dest)
-        _progress(key, now // (1 << 20), total_mb)
-        if time.time() - at >= window:
-            if now - mark < min_rate * window:
-                p.kill()
-                p.wait()
-                return "slow"
-            mark, at = now, time.time()
-    try:
-        res = json.loads(p.stdout.read().decode("utf-8").strip().splitlines()[-1])
-    except (ValueError, IndexError):
-        return FetchError(voice_settings.T(f"загрузка оборвалась (код {p.returncode})",
-                                           f"download aborted (code {p.returncode})"))
-    return None if res.get("ok") else FetchError(res.get("error", ""), res.get("kind", ""), res.get("status", 0))
-
-
-def _fetch_child(repo, dest, endpoint):
-    # plain HTTP: files grow in place (.cache\...\*.incomplete), so the progress and the crawl check can see them;
-    # hf_xet assembles them in its own cache out of sight
-    os.environ["HF_HUB_DISABLE_XET"] = "1"
-    from huggingface_hub import snapshot_download
-    token = sys.stdin.read().strip() or None
-    try:
-        snapshot_download(repo, local_dir=dest, token=token, endpoint=endpoint)
-        out({"ok": True})
-    except Exception as e:
-        out({"error": str(e), "kind": type(e).__name__,
-             "status": getattr(getattr(e, "response", None), "status_code", 0) or 0})
 
 
 def _progress(key, mb, total_mb):
@@ -406,10 +250,6 @@ def main(argv):
             return out(claw_buttons.write())
         if cmd == "models":
             return out(models())
-        if cmd == "gemma-download":  # token on stdin, never on the command line
-            return out(gemma_download(sys.stdin.read().strip()))
-        if cmd == "_fetch":  # internal: one download try, see snapshot_watched
-            return _fetch_child(*args[:3])
         if cmd == "folder-apps":  # Settings "Папки с программами": what each folder gives "открой …"
             import gemma_agent as g
             res = {}
@@ -417,18 +257,14 @@ def main(argv):
                 names = [n for n, _ in g.folder_apps_in(folder)]
                 res[folder] = {"count": len(names), "names": names, "exists": os.path.isdir(folder)}
             return out(res)
-        if cmd == "prepare":
-            return out(prepare())
         if cmd == "download":
-            return out(download(args[0] if args else "auto"))
-        if cmd == "setup":  # setup <full|minimal> <auto|gigaam-v4|turbo>: the installer's choices
+            return out(download(args[0] if args else "tinyasr"))
+        if cmd == "setup":  # setup <full|minimal>: the installer's choice
             # every update runs this again: "minimal" turns the assistant off only on a fresh profile, never one the
             # user has turned on since (each update over a minimal install switched it off again)
             fresh = "assistant" not in voice_settings.load_raw()
-            if args[0] != "minimal" or fresh:
+            if args and (args[0] != "minimal" or fresh):
                 voice_settings.put("assistant", args[0] != "minimal")
-            if len(args) > 1 and args[1] in ("gigaam-v4", "turbo", "small"):  # auto keeps the user's earlier choice
-                voice_settings.put("stt_model", "gigaam-v4" if args[1] == "small" else args[1])
             return out({"ok": True})
         if cmd == "tts-install":
             return out(tts_install(args[0] if args else "cpu"))
@@ -475,9 +311,6 @@ def main(argv):
             import gemma_agent as g
             if g.provider() == "none":
                 return out({"error": voice_settings.T("выбрано «Без модели»", "'No model' is selected")})
-            if not g.gemma_on():
-                return out({"error": voice_settings.T("Gemma выгружена: включите её на вкладке «Основное»",
-                                                      "Gemma is unloaded: enable it on the General tab")})
             t0 = time.time()
             prompt = voice_settings.T("Ответь одним словом: работает", "Reply with one word: ok")
             body = {"messages": [{"role": "user", "content": prompt}], "max_tokens": 10,
